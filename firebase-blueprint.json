@@ -1,0 +1,411 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user profile, workspace mode, organization link, and tracking preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "email": { "type": "string", "description": "Email address" },
+        "phone": { "type": "string", "description": "Optional phone number" },
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "orgName": { "type": "string", "description": "Organization display name" },
+        "workspaceMode": { "type": "string", "enum": ["ADMIN", "EMPLOYEE"], "description": "Active interface mode" },
+        "employeeCode": { "type": "string", "description": "Optional employee badge code" },
+        "linkedEmployeeId": { "type": "string", "description": "Optional linked employee document ID" },
+        "locationConsentGiven": { "type": "boolean", "description": "Informed consent for duty-hours GPS tracking" },
+        "gpsIntervalSeconds": { "type": "integer", "description": "GPS update interval in seconds" },
+        "stopRadiusMeters": { "type": "integer", "description": "Geospatial radius threshold for stop detection" },
+        "stopMinMinutes": { "type": "integer", "description": "Minimum minutes to classify a stop" },
+        "retentionDays": { "type": "integer", "description": "Location data retention window in days" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId", "displayName", "email", "orgId", "orgName", "workspaceMode",
+        "locationConsentGiven", "gpsIntervalSeconds", "stopRadiusMeters", "stopMinMinutes",
+        "retentionDays", "createdAt", "updatedAt"
+      ]
+    },
+    "OrgInvite": {
+      "title": "OrgInvite",
+      "description": "Organization invite code allowing field employees to join an admin workspace.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "orgName": { "type": "string", "description": "Organization name" },
+        "createdByName": { "type": "string", "description": "Admin name" },
+        "active": { "type": "boolean", "description": "Whether invite code is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["orgId", "orgName", "createdByName", "active", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Field employee profile, shift configuration, live telemetry snapshot, and daily summary metrics.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Linked employee Firebase Auth UID or empty if pending" },
+        "inviteCode": { "type": "string", "description": "Optional invite code used when employee self-joined" },
+        "employeeCode": { "type": "string", "description": "Unique human-readable ID like EMP-101" },
+        "fullName": { "type": "string", "description": "Employee full name" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "department": { "type": "string", "description": "Department name" },
+        "teamId": { "type": "string", "description": "Assigned team document ID" },
+        "teamName": { "type": "string", "description": "Assigned team display name" },
+        "supervisorName": { "type": "string", "description": "Assigned supervisor" },
+        "roleTitle": { "type": "string", "description": "Job title" },
+        "shiftStart": { "type": "string", "description": "Scheduled shift start HH:mm" },
+        "shiftEnd": { "type": "string", "description": "Scheduled shift end HH:mm" },
+        "dutyStatus": { "type": "string", "enum": ["OFF_DUTY", "ON_DUTY", "ON_BREAK"], "description": "Current duty state" },
+        "online": { "type": "boolean", "description": "Whether employee is currently online" },
+        "active": { "type": "boolean", "description": "Whether employee profile is active" },
+        "lastLat": { "type": "number", "description": "Latest GPS latitude" },
+        "lastLng": { "type": "number", "description": "Latest GPS longitude" },
+        "lastAccuracyMeters": { "type": "number", "description": "Latest GPS accuracy in meters" },
+        "lastLocationName": { "type": "string", "description": "Human-readable latest location label" },
+        "lastUpdatedMillis": { "type": "integer", "description": "Epoch millis of last GPS fix" },
+        "todayDistanceKm": { "type": "number", "description": "Distance travelled today in KM" },
+        "todayWorkingMinutes": { "type": "integer", "description": "Working minutes today" },
+        "todayTravelMinutes": { "type": "integer", "description": "Travelling minutes today" },
+        "todayWaitingMinutes": { "type": "integer", "description": "Waiting minutes today" },
+        "todayStopsCount": { "type": "integer", "description": "Number of detected stops today" },
+        "todayVisitsCount": { "type": "integer", "description": "Number of customer visits today" },
+        "performanceScore": { "type": "integer", "description": "Calculated daily performance score 0-100" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeCode", "fullName", "phone", "department", "teamId",
+        "teamName", "supervisorName", "roleTitle", "shiftStart", "shiftEnd", "dutyStatus",
+        "online", "active", "lastLat", "lastLng", "lastAccuracyMeters", "lastLocationName",
+        "lastUpdatedMillis", "todayDistanceKm", "todayWorkingMinutes", "todayTravelMinutes",
+        "todayWaitingMinutes", "todayStopsCount", "todayVisitsCount", "performanceScore",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Field workforce team grouping with assigned supervisor and region.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "name": { "type": "string", "description": "Team name" },
+        "supervisorName": { "type": "string", "description": "Supervisor name" },
+        "region": { "type": "string", "description": "Territory or region" },
+        "memberUids": { "type": "array", "description": "Bounded list of member UIDs (max 50)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["orgId", "name", "supervisorName", "region", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily employee attendance session with start/end timestamps, breaks, lateness, and working hours.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "loginTimeMillis": { "type": "integer", "description": "Login timestamp millis" },
+        "dutyStartMillis": { "type": "integer", "description": "Duty start timestamp millis" },
+        "dutyEndMillis": { "type": "integer", "description": "Duty end timestamp millis (0 if ongoing)" },
+        "workingMinutes": { "type": "integer", "description": "Total working minutes" },
+        "breakMinutes": { "type": "integer", "description": "Total break minutes" },
+        "lateMinutes": { "type": "integer", "description": "Late arrival minutes" },
+        "earlyDepartureMinutes": { "type": "integer", "description": "Early departure minutes" },
+        "status": { "type": "string", "enum": ["ON_DUTY", "ON_BREAK", "COMPLETED", "LATE"], "description": "Attendance status" },
+        "startAddress": { "type": "string", "description": "Start duty location label" },
+        "endAddress": { "type": "string", "description": "End duty location label" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "dateKey", "loginTimeMillis",
+        "dutyStartMillis", "dutyEndMillis", "workingMinutes", "breakMinutes", "lateMinutes",
+        "earlyDepartureMinutes", "status", "startAddress", "endAddress", "createdAt", "updatedAt"
+      ]
+    },
+    "LocationPoint": {
+      "title": "LocationPoint",
+      "description": "Immutable GPS breadcrumb captured during authorized duty hours.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "latitude": { "type": "number", "description": "Latitude coordinate" },
+        "longitude": { "type": "number", "description": "Longitude coordinate" },
+        "accuracyMeters": { "type": "number", "description": "GPS accuracy in meters" },
+        "speedMps": { "type": "number", "description": "Speed in meters per second" },
+        "source": { "type": "string", "enum": ["GPS", "FUSED", "NETWORK"], "description": "Location provider source" },
+        "batteryPercent": { "type": "integer", "description": "Device battery percentage" },
+        "recordedAtMillis": { "type": "integer", "description": "Device capture epoch millis" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "dateKey", "latitude", "longitude",
+        "accuracyMeters", "speedMps", "source", "batteryPercent", "recordedAtMillis", "createdAt"
+      ]
+    },
+    "RouteHistory": {
+      "title": "RouteHistory",
+      "description": "Date-wise employee journey with waypoints, distance, travel duration, and deviations.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "startLocationName": { "type": "string", "description": "Starting location label" },
+        "endLocationName": { "type": "string", "description": "Destination location label" },
+        "startLat": { "type": "number", "description": "Start latitude" },
+        "startLng": { "type": "number", "description": "Start longitude" },
+        "endLat": { "type": "number", "description": "End latitude" },
+        "endLng": { "type": "number", "description": "End longitude" },
+        "distanceKm": { "type": "number", "description": "Total distance in KM" },
+        "travelMinutes": { "type": "integer", "description": "Actual travel duration in minutes" },
+        "estimatedMinutes": { "type": "integer", "description": "Estimated travel duration in minutes" },
+        "deviationKm": { "type": "number", "description": "Route deviation distance in KM" },
+        "stopsCount": { "type": "integer", "description": "Number of stops during route" },
+        "startedAtMillis": { "type": "integer", "description": "Journey start epoch millis" },
+        "endedAtMillis": { "type": "integer", "description": "Journey end epoch millis" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED"], "description": "Route status" },
+        "waypoints": { "type": "array", "description": "Bounded lat,lng string waypoints (max 120)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "dateKey", "startLocationName",
+        "endLocationName", "startLat", "startLng", "endLat", "endLng", "distanceKm",
+        "travelMinutes", "estimatedMinutes", "deviationKm", "stopsCount", "startedAtMillis",
+        "endedAtMillis", "status", "waypoints", "createdAt", "updatedAt"
+      ]
+    },
+    "EmployeeStop": {
+      "title": "EmployeeStop",
+      "description": "Automatically detected stationary stop and waiting duration record.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "locationName": { "type": "string", "description": "Location name or coordinates" },
+        "latitude": { "type": "number", "description": "Stop latitude" },
+        "longitude": { "type": "number", "description": "Stop longitude" },
+        "arrivalMillis": { "type": "integer", "description": "Arrival timestamp millis" },
+        "departureMillis": { "type": "integer", "description": "Departure timestamp millis (0 if active)" },
+        "durationMinutes": { "type": "integer", "description": "Total waiting/stop duration in minutes" },
+        "stopType": { "type": "string", "enum": ["CUSTOMER_VISIT", "WAITING", "LONG_STOP", "UNPLANNED"], "description": "Stop classification" },
+        "planned": { "type": "boolean", "description": "Whether stop occurred inside a known geofence or visit" },
+        "active": { "type": "boolean", "description": "Whether employee is still stopped here" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "dateKey", "locationName",
+        "latitude", "longitude", "arrivalMillis", "departureMillis", "durationMinutes",
+        "stopType", "planned", "active", "createdAt", "updatedAt"
+      ]
+    },
+    "BreakRecord": {
+      "title": "BreakRecord",
+      "description": "Employee break start, end, reason, and total duration.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "attendanceId": { "type": "string", "description": "Parent attendance record ID" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "reason": { "type": "string", "description": "Break reason such as Lunch or Tea" },
+        "startMillis": { "type": "integer", "description": "Break start epoch millis" },
+        "endMillis": { "type": "integer", "description": "Break end epoch millis (0 if ongoing)" },
+        "durationMinutes": { "type": "integer", "description": "Break duration in minutes" },
+        "active": { "type": "boolean", "description": "Whether break is currently active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "attendanceId", "dateKey", "reason",
+        "startMillis", "endMillis", "durationMinutes", "active", "createdAt", "updatedAt"
+      ]
+    },
+    "CustomerVisit": {
+      "title": "CustomerVisit",
+      "description": "GPS-verified customer visit check-in/check-out with optional compressed work-completion photo proof.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "customerName": { "type": "string", "description": "Customer or client name" },
+        "customerAddress": { "type": "string", "description": "Customer site address" },
+        "notes": { "type": "string", "description": "Visit remarks or work summary" },
+        "latitude": { "type": "number", "description": "Check-in GPS latitude" },
+        "longitude": { "type": "number", "description": "Check-in GPS longitude" },
+        "checkInMillis": { "type": "integer", "description": "Check-in epoch millis" },
+        "checkOutMillis": { "type": "integer", "description": "Check-out epoch millis (0 if active)" },
+        "durationMinutes": { "type": "integer", "description": "Visit duration in minutes" },
+        "status": { "type": "string", "enum": ["CHECKED_IN", "COMPLETED"], "description": "Visit status" },
+        "verifiedByGps": { "type": "boolean", "description": "Whether verified via GPS lock" },
+        "photoProofBase64": { "type": "string", "description": "Optional compressed JPEG thumbnail base64 proof" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "dateKey", "customerName",
+        "customerAddress", "notes", "latitude", "longitude", "checkInMillis",
+        "checkOutMillis", "durationMinutes", "status", "verifiedByGps", "createdAt", "updatedAt"
+      ]
+    },
+    "GeofenceZone": {
+      "title": "GeofenceZone",
+      "description": "Virtual circular geographical boundary for office, customer, or field site.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "name": { "type": "string", "description": "Geofence display name" },
+        "fenceType": { "type": "string", "enum": ["OFFICE", "CUSTOMER", "SITE"], "description": "Boundary category" },
+        "latitude": { "type": "number", "description": "Center latitude" },
+        "longitude": { "type": "number", "description": "Center longitude" },
+        "radiusMeters": { "type": "integer", "description": "Radius in meters" },
+        "active": { "type": "boolean", "description": "Whether geofence monitoring is enabled" },
+        "memberUids": { "type": "array", "description": "Bounded list of employee UIDs permitted to monitor this fence" },
+        "entryCount": { "type": "integer", "description": "Total recorded entries" },
+        "totalMinutesInside": { "type": "integer", "description": "Cumulative minutes inside geofence" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "name", "fenceType", "latitude", "longitude", "radiusMeters",
+        "active", "memberUids", "entryCount", "totalMinutesInside", "createdAt", "updatedAt"
+      ]
+    },
+    "AlertNotification": {
+      "title": "AlertNotification",
+      "description": "Real-time operational event alert for duty changes, geofences, long stops, GPS loss, and deviations.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "DUTY_STARTED", "DUTY_ENDED", "GEOFENCE_ENTER", "GEOFENCE_EXIT",
+            "LONG_STOP", "GPS_LOST", "ROUTE_DEVIATION", "VISIT_CHECKIN", "VISIT_CHECKOUT"
+          ],
+          "description": "Alert category"
+        },
+        "title": { "type": "string", "description": "Alert headline" },
+        "message": { "type": "string", "description": "Alert description" },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"], "description": "Alert severity" },
+        "read": { "type": "boolean", "description": "Read status" },
+        "eventMillis": { "type": "integer", "description": "Event timestamp millis" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "eventType", "title",
+        "message", "severity", "read", "eventMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "DailyReport": {
+      "title": "DailyReport",
+      "description": "Aggregated daily employee performance and travel expense report.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Organization owner UID" },
+        "userId": { "type": "string", "description": "Employee auth UID" },
+        "employeeId": { "type": "string", "description": "Employee document ID" },
+        "employeeName": { "type": "string", "description": "Employee display name" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "workingHours": { "type": "number", "description": "Total working hours" },
+        "travelHours": { "type": "number", "description": "Total travel hours" },
+        "waitingHours": { "type": "number", "description": "Total waiting hours" },
+        "distanceKm": { "type": "number", "description": "Total distance in KM" },
+        "customerVisits": { "type": "integer", "description": "Completed customer visits" },
+        "stopsCount": { "type": "integer", "description": "Total stops" },
+        "avgVisitMinutes": { "type": "integer", "description": "Average visit duration in minutes" },
+        "productivePercent": { "type": "integer", "description": "Productive vs non-productive ratio 0-100" },
+        "performanceScore": { "type": "integer", "description": "Daily score 0-100" },
+        "travelExpenseAmount": { "type": "number", "description": "Calculated travel allowance" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "userId", "employeeId", "employeeName", "dateKey", "workingHours",
+        "travelHours", "waitingHours", "distanceKm", "customerVisits", "stopsCount",
+        "avgVisitMinutes", "productivePercent", "performanceScore", "travelExpenseAmount",
+        "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Per-user account profile and preferences"
+    },
+    "/org_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/OrgInvite" },
+      "description": "Organization join codes for field employees"
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Field workforce roster and live status"
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Workforce teams and supervisors"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily duty attendance logs"
+    },
+    "/location_history/{locationId}": {
+      "schema": { "$ref": "#/entities/LocationPoint" },
+      "description": "Immutable GPS breadcrumb history"
+    },
+    "/route_history/{routeId}": {
+      "schema": { "$ref": "#/entities/RouteHistory" },
+      "description": "Date-wise route journeys and deviations"
+    },
+    "/employee_stops/{stopId}": {
+      "schema": { "$ref": "#/entities/EmployeeStop" },
+      "description": "Detected stops and waiting durations"
+    },
+    "/break_records/{breakId}": {
+      "schema": { "$ref": "#/entities/BreakRecord" },
+      "description": "Employee break logs"
+    },
+    "/customer_visits/{visitId}": {
+      "schema": { "$ref": "#/entities/CustomerVisit" },
+      "description": "Verified customer visits and photo proof"
+    },
+    "/geofences/{geofenceId}": {
+      "schema": { "$ref": "#/entities/GeofenceZone" },
+      "description": "Virtual geographic boundaries"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AlertNotification" },
+      "description": "Real-time workforce event alerts"
+    },
+    "/daily_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DailyReport" },
+      "description": "Daily performance and expense reports"
+    }
+  }
+}

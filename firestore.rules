@@ -1,0 +1,868 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'buildolive4@gmail.com' &&
+         request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidMemberList(arr) {
+      return arr is list && arr.size() <= 50 && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidWaypoints(arr) {
+      return arr is list && arr.size() <= 120 && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isMemberEmployee(employeeId, orgId) {
+      return isValidId(employeeId) &&
+        exists(/databases/$(database)/documents/employees/$(employeeId)) &&
+        get(/databases/$(database)/documents/employees/$(employeeId)).data.orgId == orgId &&
+        get(/databases/$(database)/documents/employees/$(employeeId)).data.userId == request.auth.uid;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'email', 'orgId', 'orgName', 'workspaceMode',
+          'locationConsentGiven', 'gpsIntervalSeconds', 'stopRadiusMeters', 'stopMinMinutes',
+          'retentionDays', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'phone', 'orgId', 'orgName', 'workspaceMode',
+          'employeeCode', 'linkedEmployeeId', 'locationConsentGiven', 'gpsIntervalSeconds',
+          'stopRadiusMeters', 'stopMinMinutes', 'retentionDays', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isStr(data.displayName, 1, 80) &&
+        isStr(data.email, 0, 120) &&
+        isOptStr(data, 'phone', 30) &&
+        isValidId(data.orgId) &&
+        isStr(data.orgName, 1, 80) &&
+        data.workspaceMode in ['ADMIN', 'EMPLOYEE'] &&
+        isOptStr(data, 'employeeCode', 32) &&
+        isOptStr(data, 'linkedEmployeeId', 128) &&
+        data.locationConsentGiven is bool &&
+        data.gpsIntervalSeconds is int && data.gpsIntervalSeconds >= 5 && data.gpsIntervalSeconds <= 300 &&
+        data.stopRadiusMeters is int && data.stopRadiusMeters >= 15 && data.stopRadiusMeters <= 500 &&
+        data.stopMinMinutes is int && data.stopMinMinutes >= 1 && data.stopMinMinutes <= 120 &&
+        data.retentionDays is int && data.retentionDays >= 7 && data.retentionDays <= 365 &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidOrgInvite(data) {
+      return data.keys().hasAll(['orgId', 'orgName', 'createdByName', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'orgName', 'createdByName', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orgId) &&
+        isStr(data.orgName, 1, 80) &&
+        isStr(data.createdByName, 1, 80) &&
+        data.active is bool &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeCode', 'fullName', 'phone', 'department', 'teamId',
+          'teamName', 'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd', 'dutyStatus',
+          'online', 'active', 'lastLat', 'lastLng', 'lastAccuracyMeters', 'lastLocationName',
+          'lastUpdatedMillis', 'todayDistanceKm', 'todayWorkingMinutes', 'todayTravelMinutes',
+          'todayWaitingMinutes', 'todayStopsCount', 'todayVisitsCount', 'performanceScore',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'inviteCode', 'employeeCode', 'fullName', 'phone', 'department',
+          'teamId', 'teamName', 'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd',
+          'dutyStatus', 'online', 'active', 'lastLat', 'lastLng', 'lastAccuracyMeters',
+          'lastLocationName', 'lastUpdatedMillis', 'todayDistanceKm', 'todayWorkingMinutes',
+          'todayTravelMinutes', 'todayWaitingMinutes', 'todayStopsCount', 'todayVisitsCount',
+          'performanceScore', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isStr(data.userId, 0, 128) &&
+        isOptStr(data, 'inviteCode', 32) &&
+        isStr(data.employeeCode, 1, 32) &&
+        isStr(data.fullName, 1, 80) &&
+        isStr(data.phone, 0, 30) &&
+        isStr(data.department, 0, 60) &&
+        isStr(data.teamId, 0, 128) &&
+        isStr(data.teamName, 0, 60) &&
+        isStr(data.supervisorName, 0, 80) &&
+        isStr(data.roleTitle, 0, 60) &&
+        isStr(data.shiftStart, 4, 10) &&
+        isStr(data.shiftEnd, 4, 10) &&
+        data.dutyStatus in ['OFF_DUTY', 'ON_DUTY', 'ON_BREAK'] &&
+        data.online is bool &&
+        data.active is bool &&
+        isNum(data.lastLat, -90.0, 90.0) &&
+        isNum(data.lastLng, -180.0, 180.0) &&
+        isNum(data.lastAccuracyMeters, 0.0, 5000.0) &&
+        isStr(data.lastLocationName, 0, 160) &&
+        data.lastUpdatedMillis is int && data.lastUpdatedMillis >= 0 &&
+        isNum(data.todayDistanceKm, 0.0, 5000.0) &&
+        data.todayWorkingMinutes is int && data.todayWorkingMinutes >= 0 && data.todayWorkingMinutes <= 1440 &&
+        data.todayTravelMinutes is int && data.todayTravelMinutes >= 0 && data.todayTravelMinutes <= 1440 &&
+        data.todayWaitingMinutes is int && data.todayWaitingMinutes >= 0 && data.todayWaitingMinutes <= 1440 &&
+        data.todayStopsCount is int && data.todayStopsCount >= 0 && data.todayStopsCount <= 500 &&
+        data.todayVisitsCount is int && data.todayVisitsCount >= 0 && data.todayVisitsCount <= 200 &&
+        data.performanceScore is int && data.performanceScore >= 0 && data.performanceScore <= 100 &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll(['orgId', 'name', 'supervisorName', 'region', 'memberUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'name', 'supervisorName', 'region', 'memberUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orgId) &&
+        isStr(data.name, 1, 60) &&
+        isStr(data.supervisorName, 1, 80) &&
+        isStr(data.region, 0, 80) &&
+        isValidMemberList(data.memberUids) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'loginTimeMillis',
+          'dutyStartMillis', 'dutyEndMillis', 'workingMinutes', 'breakMinutes', 'lateMinutes',
+          'earlyDepartureMinutes', 'status', 'startAddress', 'endAddress', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'loginTimeMillis',
+          'dutyStartMillis', 'dutyEndMillis', 'workingMinutes', 'breakMinutes', 'lateMinutes',
+          'earlyDepartureMinutes', 'status', 'startAddress', 'endAddress', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        isStr(data.dateKey, 8, 12) &&
+        data.loginTimeMillis is int && data.loginTimeMillis >= 0 &&
+        data.dutyStartMillis is int && data.dutyStartMillis >= 0 &&
+        data.dutyEndMillis is int && data.dutyEndMillis >= 0 &&
+        data.workingMinutes is int && data.workingMinutes >= 0 && data.workingMinutes <= 1440 &&
+        data.breakMinutes is int && data.breakMinutes >= 0 && data.breakMinutes <= 720 &&
+        data.lateMinutes is int && data.lateMinutes >= 0 && data.lateMinutes <= 720 &&
+        data.earlyDepartureMinutes is int && data.earlyDepartureMinutes >= 0 && data.earlyDepartureMinutes <= 720 &&
+        data.status in ['ON_DUTY', 'ON_BREAK', 'COMPLETED', 'LATE'] &&
+        isStr(data.startAddress, 0, 160) &&
+        isStr(data.endAddress, 0, 160) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidLocationPoint(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'dateKey', 'latitude', 'longitude',
+          'accuracyMeters', 'speedMps', 'source', 'batteryPercent', 'recordedAtMillis', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'dateKey', 'latitude', 'longitude',
+          'accuracyMeters', 'speedMps', 'source', 'batteryPercent', 'recordedAtMillis', 'createdAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.dateKey, 8, 12) &&
+        isNum(data.latitude, -90.0, 90.0) &&
+        isNum(data.longitude, -180.0, 180.0) &&
+        isNum(data.accuracyMeters, 0.0, 5000.0) &&
+        isNum(data.speedMps, 0.0, 150.0) &&
+        data.source in ['GPS', 'FUSED', 'NETWORK'] &&
+        data.batteryPercent is int && data.batteryPercent >= 0 && data.batteryPercent <= 100 &&
+        data.recordedAtMillis is int && data.recordedAtMillis > 0 &&
+        isValidTs(data.createdAt);
+    }
+
+    function isValidRoute(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'startLocationName',
+          'endLocationName', 'startLat', 'startLng', 'endLat', 'endLng', 'distanceKm',
+          'travelMinutes', 'estimatedMinutes', 'deviationKm', 'stopsCount', 'startedAtMillis',
+          'endedAtMillis', 'status', 'waypoints', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'startLocationName',
+          'endLocationName', 'startLat', 'startLng', 'endLat', 'endLng', 'distanceKm',
+          'travelMinutes', 'estimatedMinutes', 'deviationKm', 'stopsCount', 'startedAtMillis',
+          'endedAtMillis', 'status', 'waypoints', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        isStr(data.dateKey, 8, 12) &&
+        isStr(data.startLocationName, 0, 160) &&
+        isStr(data.endLocationName, 0, 160) &&
+        isNum(data.startLat, -90.0, 90.0) &&
+        isNum(data.startLng, -180.0, 180.0) &&
+        isNum(data.endLat, -90.0, 90.0) &&
+        isNum(data.endLng, -180.0, 180.0) &&
+        isNum(data.distanceKm, 0.0, 5000.0) &&
+        data.travelMinutes is int && data.travelMinutes >= 0 && data.travelMinutes <= 1440 &&
+        data.estimatedMinutes is int && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 1440 &&
+        isNum(data.deviationKm, 0.0, 1000.0) &&
+        data.stopsCount is int && data.stopsCount >= 0 && data.stopsCount <= 500 &&
+        data.startedAtMillis is int && data.startedAtMillis >= 0 &&
+        data.endedAtMillis is int && data.endedAtMillis >= 0 &&
+        data.status in ['ACTIVE', 'COMPLETED'] &&
+        isValidWaypoints(data.waypoints) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidStop(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'locationName',
+          'latitude', 'longitude', 'arrivalMillis', 'departureMillis', 'durationMinutes',
+          'stopType', 'planned', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'locationName',
+          'latitude', 'longitude', 'arrivalMillis', 'departureMillis', 'durationMinutes',
+          'stopType', 'planned', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        isStr(data.dateKey, 8, 12) &&
+        isStr(data.locationName, 1, 160) &&
+        isNum(data.latitude, -90.0, 90.0) &&
+        isNum(data.longitude, -180.0, 180.0) &&
+        data.arrivalMillis is int && data.arrivalMillis > 0 &&
+        data.departureMillis is int && data.departureMillis >= 0 &&
+        data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 1440 &&
+        data.stopType in ['CUSTOMER_VISIT', 'WAITING', 'LONG_STOP', 'UNPLANNED'] &&
+        data.planned is bool &&
+        data.active is bool &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidBreak(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'attendanceId', 'dateKey', 'reason',
+          'startMillis', 'endMillis', 'durationMinutes', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'attendanceId', 'dateKey', 'reason',
+          'startMillis', 'endMillis', 'durationMinutes', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.attendanceId, 0, 128) &&
+        isStr(data.dateKey, 8, 12) &&
+        isStr(data.reason, 1, 80) &&
+        data.startMillis is int && data.startMillis > 0 &&
+        data.endMillis is int && data.endMillis >= 0 &&
+        data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 720 &&
+        data.active is bool &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidCustomerVisit(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'customerName',
+          'customerAddress', 'notes', 'latitude', 'longitude', 'checkInMillis',
+          'checkOutMillis', 'durationMinutes', 'status', 'verifiedByGps', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'customerName',
+          'customerAddress', 'notes', 'latitude', 'longitude', 'checkInMillis',
+          'checkOutMillis', 'durationMinutes', 'status', 'verifiedByGps', 'photoProofBase64',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        isStr(data.dateKey, 8, 12) &&
+        isStr(data.customerName, 1, 120) &&
+        isStr(data.customerAddress, 0, 200) &&
+        isStr(data.notes, 0, 500) &&
+        isNum(data.latitude, -90.0, 90.0) &&
+        isNum(data.longitude, -180.0, 180.0) &&
+        data.checkInMillis is int && data.checkInMillis > 0 &&
+        data.checkOutMillis is int && data.checkOutMillis >= 0 &&
+        data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 1440 &&
+        data.status in ['CHECKED_IN', 'COMPLETED'] &&
+        data.verifiedByGps is bool &&
+        isOptStr(data, 'photoProofBase64', 180000) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidGeofence(data) {
+      return data.keys().hasAll([
+          'orgId', 'name', 'fenceType', 'latitude', 'longitude', 'radiusMeters',
+          'active', 'memberUids', 'entryCount', 'totalMinutesInside', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'name', 'fenceType', 'latitude', 'longitude', 'radiusMeters',
+          'active', 'memberUids', 'entryCount', 'totalMinutesInside', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isStr(data.name, 1, 80) &&
+        data.fenceType in ['OFFICE', 'CUSTOMER', 'SITE'] &&
+        isNum(data.latitude, -90.0, 90.0) &&
+        isNum(data.longitude, -180.0, 180.0) &&
+        data.radiusMeters is int && data.radiusMeters >= 25 && data.radiusMeters <= 10000 &&
+        data.active is bool &&
+        isValidMemberList(data.memberUids) &&
+        data.entryCount is int && data.entryCount >= 0 &&
+        data.totalMinutesInside is int && data.totalMinutesInside >= 0 &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'eventType', 'title',
+          'message', 'severity', 'read', 'eventMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'eventType', 'title',
+          'message', 'severity', 'read', 'eventMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        data.eventType in [
+          'DUTY_STARTED', 'DUTY_ENDED', 'GEOFENCE_ENTER', 'GEOFENCE_EXIT',
+          'LONG_STOP', 'GPS_LOST', 'ROUTE_DEVIATION', 'VISIT_CHECKIN', 'VISIT_CHECKOUT'
+        ] &&
+        isStr(data.title, 1, 120) &&
+        isStr(data.message, 1, 300) &&
+        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+        data.read is bool &&
+        data.eventMillis is int && data.eventMillis > 0 &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidDailyReport(data) {
+      return data.keys().hasAll([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'workingHours',
+          'travelHours', 'waitingHours', 'distanceKm', 'customerVisits', 'stopsCount',
+          'avgVisitMinutes', 'productivePercent', 'performanceScore', 'travelExpenseAmount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'userId', 'employeeId', 'employeeName', 'dateKey', 'workingHours',
+          'travelHours', 'waitingHours', 'distanceKm', 'customerVisits', 'stopsCount',
+          'avgVisitMinutes', 'productivePercent', 'performanceScore', 'travelExpenseAmount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidId(data.userId) &&
+        isValidId(data.employeeId) &&
+        isStr(data.employeeName, 1, 80) &&
+        isStr(data.dateKey, 8, 12) &&
+        isNum(data.workingHours, 0.0, 24.0) &&
+        isNum(data.travelHours, 0.0, 24.0) &&
+        isNum(data.waitingHours, 0.0, 24.0) &&
+        isNum(data.distanceKm, 0.0, 5000.0) &&
+        data.customerVisits is int && data.customerVisits >= 0 && data.customerVisits <= 200 &&
+        data.stopsCount is int && data.stopsCount >= 0 && data.stopsCount <= 500 &&
+        data.avgVisitMinutes is int && data.avgVisitMinutes >= 0 && data.avgVisitMinutes <= 1440 &&
+        data.productivePercent is int && data.productivePercent >= 0 && data.productivePercent <= 100 &&
+        data.performanceScore is int && data.performanceScore >= 0 && data.performanceScore <= 100 &&
+        isNum(data.travelExpenseAmount, 0.0, 1000000.0) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 0. Trusted Admin Registry (read-only for self-check)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // 1. User Accounts (Strict PII isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        isValidUserAccount(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'orgId', 'orgName', 'workspaceMode',
+              'employeeCode', 'linkedEmployeeId', 'locationConsentGiven',
+              'gpsIntervalSeconds', 'stopRadiusMeters', 'stopMinMinutes',
+              'retentionDays', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // 2. Organization Invite Codes (get by exact code; list only by org owner)
+    match /org_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && resource.data.orgId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(inviteCode) &&
+        isValidOrgInvite(incoming()) &&
+        incoming().orgId == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(inviteCode) &&
+        isValidOrgInvite(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (existing().orgId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'active', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(inviteCode) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 3. Employees
+    match /employees/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(employeeId) &&
+        isValidEmployee(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (
+            incoming().userId == request.auth.uid &&
+            'inviteCode' in incoming() &&
+            isValidId(incoming().inviteCode) &&
+            exists(/databases/$(database)/documents/org_invites/$(incoming().inviteCode)) &&
+            get(/databases/$(database)/documents/org_invites/$(incoming().inviteCode)).data.orgId == incoming().orgId &&
+            get(/databases/$(database)/documents/org_invites/$(incoming().inviteCode)).data.active == true
+          )
+        );
+      allow update: if isSignedIn() &&
+        isValidId(employeeId) &&
+        isValidEmployee(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'userId', 'employeeCode', 'fullName', 'phone', 'department', 'teamId', 'teamName',
+              'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd', 'dutyStatus', 'online',
+              'active', 'lastLat', 'lastLng', 'lastAccuracyMeters', 'lastLocationName',
+              'lastUpdatedMillis', 'todayDistanceKm', 'todayWorkingMinutes', 'todayTravelMinutes',
+              'todayWaitingMinutes', 'todayStopsCount', 'todayVisitsCount', 'performanceScore',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().active == true &&
+            incoming().userId == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dutyStatus', 'online', 'lastLat', 'lastLng', 'lastAccuracyMeters',
+              'lastLocationName', 'lastUpdatedMillis', 'todayDistanceKm', 'todayWorkingMinutes',
+              'todayTravelMinutes', 'todayWaitingMinutes', 'todayStopsCount', 'todayVisitsCount',
+              'performanceScore', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(employeeId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Teams
+    match /teams/{teamId} {
+      allow get: if isSignedIn() && isValidId(teamId) &&
+        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(teamId) &&
+        isValidTeam(incoming()) &&
+        incoming().orgId == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(teamId) &&
+        isValidTeam(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (existing().orgId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'supervisorName', 'region', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(teamId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Attendance
+    match /attendance/{attendanceId} {
+      allow get: if isSignedIn() && isValidId(attendanceId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dutyEndMillis', 'workingMinutes', 'breakMinutes', 'lateMinutes',
+              'earlyDepartureMinutes', 'status', 'endAddress', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dutyEndMillis', 'workingMinutes', 'breakMinutes', 'earlyDepartureMinutes',
+              'status', 'endAddress', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(attendanceId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 6. Location History (Immutable GPS telemetry audit trail)
+    match /location_history/{locationId} {
+      allow get: if isSignedIn() && isValidId(locationId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(locationId) &&
+        isValidLocationPoint(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(locationId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 7. Route History
+    match /route_history/{routeId} {
+      allow get: if isSignedIn() && isValidId(routeId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(routeId) &&
+        isValidRoute(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(routeId) &&
+        isValidRoute(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'endLocationName', 'endLat', 'endLng', 'distanceKm', 'travelMinutes',
+              'estimatedMinutes', 'deviationKm', 'stopsCount', 'endedAtMillis',
+              'status', 'waypoints', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'endLocationName', 'endLat', 'endLng', 'distanceKm', 'travelMinutes',
+              'estimatedMinutes', 'deviationKm', 'stopsCount', 'endedAtMillis',
+              'status', 'waypoints', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(routeId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 8. Employee Stops & Waiting Time
+    match /employee_stops/{stopId} {
+      allow get: if isSignedIn() && isValidId(stopId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(stopId) &&
+        isValidStop(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(stopId) &&
+        isValidStop(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'locationName', 'departureMillis', 'durationMinutes', 'stopType', 'planned', 'active', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'locationName', 'departureMillis', 'durationMinutes', 'stopType', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(stopId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 9. Break Records
+    match /break_records/{breakId} {
+      allow get: if isSignedIn() && isValidId(breakId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(breakId) &&
+        isValidBreak(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(breakId) &&
+        isValidBreak(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['endMillis', 'durationMinutes', 'active', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['endMillis', 'durationMinutes', 'active', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(breakId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 10. Customer Visits & Photo Proof
+    match /customer_visits/{visitId} {
+      allow get: if isSignedIn() && isValidId(visitId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(visitId) &&
+        isValidCustomerVisit(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(visitId) &&
+        isValidCustomerVisit(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'checkOutMillis', 'durationMinutes', 'status', 'notes', 'photoProofBase64', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'checkOutMillis', 'durationMinutes', 'status', 'notes', 'photoProofBase64', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(visitId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 11. Geofences
+    match /geofences/{geofenceId} {
+      allow get: if isSignedIn() && isValidId(geofenceId) &&
+        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(geofenceId) &&
+        isValidGeofence(incoming()) &&
+        incoming().orgId == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(geofenceId) &&
+        isValidGeofence(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().orgId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'fenceType', 'latitude', 'longitude', 'radiusMeters', 'active',
+              'memberUids', 'entryCount', 'totalMinutesInside', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid in existing().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['entryCount', 'totalMinutesInside', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(geofenceId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 12. Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            (existing().orgId == request.auth.uid || existing().userId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(notificationId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+
+    // 13. Daily Reports
+    match /daily_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(reportId) &&
+        isValidDailyReport(incoming()) &&
+        (
+          incoming().orgId == request.auth.uid ||
+          (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(reportId) &&
+        isValidDailyReport(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().userId == existing().userId &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            (existing().orgId == request.auth.uid || existing().userId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'workingHours', 'travelHours', 'waitingHours', 'distanceKm', 'customerVisits',
+              'stopsCount', 'avgVisitMinutes', 'productivePercent', 'performanceScore',
+              'travelExpenseAmount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(reportId) && (existing().orgId == request.auth.uid || isAdmin());
+    }
+  }
+}
