@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-apk:
-    name: Build & Package Signed Debug APK
+    name: Build & Package Optimized Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -50,7 +50,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Restore Debug Keystore from GitHub Secret
+      - name: Prepare Signing Keystore from GitHub Secret
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -67,7 +67,14 @@ jobs:
             exit 1
           fi
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null
-          echo "Verified debug.keystore integrity."
+          cp debug.keystore /tmp/fieldpulse-release.jks
+          keytool -changealias \
+            -keystore /tmp/fieldpulse-release.jks \
+            -storepass android \
+            -alias androiddebugkey \
+            -destalias upload
+          keytool -list -keystore /tmp/fieldpulse-release.jks -storepass android -alias upload > /dev/null
+          echo "Prepared release signing keystore preserving registered Firebase SHA-1."
 
       - name: Restore google-services.json from GitHub Secret
         shell: bash
@@ -92,30 +99,34 @@ jobs:
           grep -q '"project_info"' app/google-services.json
           echo "Verified app/google-services.json."
 
-      - name: Build Debug APK
+      - name: Build Optimized Release APK
         shell: bash
+        env:
+          KEYSTORE_PATH: /tmp/fieldpulse-release.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
         run: |
           set -euo pipefail
           [ -f ".env.example" ] || touch .env.example
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK for Easy Download
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist-apk
-          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK_PATH" ]; then
-            echo "::error::Debug APK not found under app/build/outputs/apk/debug"
+            echo "::error::Release APK not found under app/build/outputs/apk/release"
             exit 1
           fi
-          cp "$APK_PATH" dist-apk/FieldPulse-v1.0-debug.apk
-          ls -lh dist-apk/FieldPulse-v1.0-debug.apk
+          cp "$APK_PATH" dist-apk/FieldPulse-v1.0.apk
+          ls -lh dist-apk/FieldPulse-v1.0.apk
 
       - name: Upload Downloadable APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: FieldPulse-APK
-          path: dist-apk/FieldPulse-v1.0-debug.apk
+          path: dist-apk/FieldPulse-v1.0.apk
           retention-days: 30
           if-no-files-found: error
