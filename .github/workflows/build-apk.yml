@@ -45,8 +45,10 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
           echo "Android SDK licenses accepted."
 
-      - name: Setup Gradle
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Restore Debug Keystore from GitHub Secret
         shell: bash
@@ -90,20 +92,24 @@ jobs:
           grep -q '"project_info"' app/google-services.json
           echo "Verified app/google-services.json."
 
-      - name: Grant Execute Permission for Gradle Wrapper
-        shell: bash
-        run: chmod +x gradlew
-
       - name: Build Debug APK
         shell: bash
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          [ -f ".env.example" ] || touch .env.example
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK for Easy Download
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist-apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/FieldPulse-v1.0-debug.apk
+          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Debug APK not found under app/build/outputs/apk/debug"
+            exit 1
+          fi
+          cp "$APK_PATH" dist-apk/FieldPulse-v1.0-debug.apk
           ls -lh dist-apk/FieldPulse-v1.0-debug.apk
 
       - name: Upload Downloadable APK Artifact
