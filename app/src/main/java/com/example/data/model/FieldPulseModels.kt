@@ -296,3 +296,39 @@ data class DailyReport(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CoAdminAccount(
+    @DocumentId val id: String = "",
+    val orgId: String = "",
+    val orgName: String = "",
+    val email: String = "",
+    val fullName: String = "",
+    val passwordSalt: String = "",
+    val passwordVersion: Int = 1,
+    val active: Boolean = true,
+    val linkedUid: String = "",
+    val lastLoginMillis: Long = 0L,
+    val revokedAtMillis: Long = 0L,
+    val createdByEmail: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CoAdminSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val orgId: String = "",
+    val orgName: String = "",
+    val coAdminDocId: String = "",
+    val email: String = "",
+    val passwordVersion: Int = 1,
+    val passwordProof: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -56,10 +59,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -90,6 +95,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -138,7 +145,16 @@ fun EmployeeAppScaffold(
     onSignOut: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(EmployeeTab.DUTY) }
+    var showCoAdminUnlockDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    if (showCoAdminUnlockDialog) {
+        CoAdminPasswordUnlockDialog(
+            email = state.userAccount?.email ?: "",
+            viewModel = viewModel,
+            onDismiss = { showCoAdminUnlockDialog = false }
+        )
+    }
 
     BackHandler(enabled = selectedTab != EmployeeTab.DUTY) {
         selectedTab = EmployeeTab.DUTY
@@ -191,6 +207,26 @@ fun EmployeeAppScaffold(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text("Admin", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else if (state.hasPendingCoAdminInvite) {
+                        Button(
+                            onClick = { showCoAdminUnlockDialog = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Cyan400,
+                                contentColor = Navy900
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .testTag("topbar_coadmin_login_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Key,
+                                contentDescription = "Co-Admin Login",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Co-Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1220,6 +1256,37 @@ private fun EmployeeProfileScreen(
             }
         }
 
+        // Co-Admin Access Card (Password Login or Revoked Notice)
+        if (!state.isMainAdmin && !state.isActiveCoAdmin) {
+            item {
+                if (state.wasRevokedAsCoAdmin) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Coral100),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Coral600.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("CO-ADMIN ACCESS REVOKED", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Coral900)
+                            Text(
+                                text = "Main Admin has revoked Co-Admin privileges for ${account?.email ?: "this account"}. Contact Main Admin to re-enable access.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Coral900
+                            )
+                        }
+                    }
+                } else {
+                    CoAdminInlineUnlockCard(
+                        email = account?.email ?: "",
+                        invitedOrgName = state.myCoAdminRecord?.orgName,
+                        hasActiveInvite = state.hasPendingCoAdminInvite,
+                        viewModel = viewModel
+                    )
+                }
+            }
+        }
+
         // Join an Organization Workspace via Invite Code
         item {
             Card(
@@ -1317,3 +1384,181 @@ private fun EmployeeProfileScreen(
         }
     }
 }
+
+@Composable
+private fun CoAdminInlineUnlockCard(
+    email: String,
+    invitedOrgName: String?,
+    hasActiveInvite: Boolean,
+    viewModel: FieldPulseViewModel
+) {
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (hasActiveInvite) Navy900 else MaterialTheme.colorScheme.surface
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (hasActiveInvite) Cyan400.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(18.dp)
+            )
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.AdminPanelSettings,
+                    contentDescription = null,
+                    tint = if (hasActiveInvite) Cyan400 else Navy900,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (hasActiveInvite) "Co-Admin Access Assigned" else "Co-Admin Login",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (hasActiveInvite) PureWhite else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = if (hasActiveInvite) {
+                    "Main Admin authorized $email for ${invitedOrgName ?: "FieldPulse"}. Enter the Co-Admin password set by Main Admin to open the Admin Dashboard."
+                } else {
+                    "If Main Admin created a Co-Admin account for $email, enter your assigned Co-Admin password below."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hasActiveInvite) PureWhite.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = {
+                    password = it
+                    localError = null
+                },
+                label = { Text("Co-Admin Password") },
+                singleLine = true,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "Toggle password"
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (hasActiveInvite) PureWhite else MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
+                    .testTag("coadmin_unlock_password_input")
+            )
+            if (!localError.isNullOrBlank()) {
+                Text(
+                    text = localError ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasActiveInvite) Coral100 else Coral600
+                )
+            }
+            Button(
+                onClick = {
+                    submitting = true
+                    localError = null
+                    viewModel.unlockCoAdminAccess(password) { ok, err ->
+                        submitting = false
+                        if (ok) password = "" else localError = err
+                    }
+                },
+                enabled = password.trim().length >= 6 && !submitting,
+                colors = if (hasActiveInvite) {
+                    ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy900)
+                } else {
+                    ButtonDefaults.buttonColors(containerColor = Navy900, contentColor = PureWhite)
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("coadmin_unlock_submit_button")
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Unlock Co-Admin Dashboard", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoAdminPasswordUnlockDialog(
+    email: String,
+    viewModel: FieldPulseViewModel,
+    onDismiss: () -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Co-Admin Verification") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter the Co-Admin password created by Main Admin for $email.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        localError = null
+                    },
+                    label = { Text("Co-Admin Password") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle password"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("dialog_coadmin_password_input")
+                )
+                if (!localError.isNullOrBlank()) {
+                    Text(localError ?: "", style = MaterialTheme.typography.bodySmall, color = Coral600)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    submitting = true
+                    localError = null
+                    viewModel.unlockCoAdminAccess(password) { ok, err ->
+                        submitting = false
+                        if (ok) onDismiss() else localError = err
+                    }
+                },
+                enabled = password.trim().length >= 6 && !submitting,
+                modifier = Modifier.testTag("dialog_coadmin_unlock_button")
+            ) {
+                Text(if (submitting) "Verifying..." else "Unlock Admin")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

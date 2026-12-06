@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FieldPulseAppRoot() {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var revocationNotice by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -74,17 +75,32 @@ private fun FieldPulseAppRoot() {
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(
+            revocationNotice = revocationNotice,
+            onClearRevocationNotice = { revocationNotice = null },
+            onAuthSuccess = {
+                revocationNotice = null
+                currentUser = Firebase.auth.currentUser
+            }
+        )
     } else {
         val uid = user.uid
         key(uid) {
-            AuthenticatedWorkspace(currentUserId = uid)
+            AuthenticatedWorkspace(
+                currentUserId = uid,
+                onForceRevokedSignOut = { notice ->
+                    revocationNotice = notice
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedWorkspace(currentUserId: String) {
+private fun AuthenticatedWorkspace(
+    currentUserId: String,
+    onForceRevokedSignOut: (String) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -118,6 +134,19 @@ private fun AuthenticatedWorkspace(currentUserId: String) {
             scope = scope,
             onBeforeSignOut = { viewModel.stopTrackingBeforeSignOut() }
         )
+    }
+
+    // INSTANT REVOCATION ENFORCEMENT: Immediately sign out revoked Co-Admin!
+    androidx.compose.runtime.LaunchedEffect(state.forcedRevocationMessage) {
+        val msg = state.forcedRevocationMessage
+        if (!msg.isNullOrBlank()) {
+            onForceRevokedSignOut(msg)
+            GoogleAuthHelper.signOut(
+                credentialManager = credentialManager,
+                scope = scope,
+                onBeforeSignOut = { viewModel.stopTrackingBeforeSignOut() }
+            )
+        }
     }
 
     if (state.isLoading && state.userAccount == null) {

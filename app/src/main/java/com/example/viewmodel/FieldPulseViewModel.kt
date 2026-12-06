@@ -14,6 +14,8 @@ import com.example.data.model.AlertNotification
 import com.example.data.model.AlertSeverity
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.BreakRecord
+import com.example.data.model.CoAdminAccount
+import com.example.data.model.CoAdminSession
 import com.example.data.model.CustomerVisit
 import com.example.data.model.DailyReport
 import com.example.data.model.DutyStatus
@@ -36,6 +38,7 @@ import com.example.export.ReportType
 import com.example.location.FieldTrackingService
 import com.example.location.LiveGpsFix
 import com.example.location.LocationTelemetryBus
+import com.example.util.CoAdminCrypto
 import com.example.util.GeoAndTimeUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -71,6 +74,10 @@ data class FieldPulseUiState(
     val geofences: List<GeofenceZone> = emptyList(),
     val notifications: List<AlertNotification> = emptyList(),
     val dailyReports: List<DailyReport> = emptyList(),
+    val coAdmins: List<CoAdminAccount> = emptyList(),
+    val myCoAdminRecord: CoAdminAccount? = null,
+    val myCoAdminSession: CoAdminSession? = null,
+    val forcedRevocationMessage: String? = null,
     val pendingOfflineCount: Int = 0,
     val isNetworkOnline: Boolean = true,
     val latestFix: LiveGpsFix? = null,
@@ -79,8 +86,32 @@ data class FieldPulseUiState(
     val dutyElapsedSeconds: Long = 0L,
     val batterySaverTracking: Boolean = false
 ) {
+    val isMainAdmin: Boolean
+        get() = CoAdminCrypto.isMainAdminEmail(userAccount?.email)
+
+    val isActiveCoAdmin: Boolean
+        get() = !isMainAdmin &&
+            myCoAdminSession != null &&
+            myCoAdminSession.active &&
+            myCoAdminRecord != null &&
+            myCoAdminRecord.active &&
+            myCoAdminSession.passwordVersion == myCoAdminRecord.passwordVersion
+
     val isOrgOwner: Boolean
-        get() = userAccount != null && userAccount.orgId == userAccount.userId
+        get() = isMainAdmin || isActiveCoAdmin
+
+    val effectiveOrgId: String
+        get() = when {
+            isMainAdmin -> userAccount?.userId ?: ""
+            isActiveCoAdmin -> myCoAdminSession?.orgId ?: ""
+            else -> userAccount?.orgId ?: ""
+        }
+
+    val hasPendingCoAdminInvite: Boolean
+        get() = !isMainAdmin && myCoAdminRecord != null && myCoAdminRecord.active && !isActiveCoAdmin
+
+    val wasRevokedAsCoAdmin: Boolean
+        get() = !isMainAdmin && myCoAdminRecord != null && !myCoAdminRecord.active
 
     val activeMode: WorkspaceMode
         get() = if (userAccount?.workspaceMode == WorkspaceMode.EMPLOYEE.name || !isOrgOwner) {
@@ -141,9 +172,11 @@ class FieldPulseViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _errorBanner = MutableStateFlow<String?>(null)
+    private val _forcedRevocationMessage = MutableStateFlow<String?>(null)
     private val _networkOnline = MutableStateFlow(checkCurrentNetwork())
     private val _dutyElapsedSeconds = MutableStateFlow(0L)
     private val _batterySaver = MutableStateFlow(false)
+    private var hadVerifiedCoAdminSession = false
 
     // Runtime geospatial tracking state
     private var lastFixLat: Double = 0.0
@@ -186,38 +219,106 @@ class FieldPulseViewModel(
     private val userAccountFlow: Flow<UserAccount?> =
         readRepo.observeUserAccount(currentUserId).safeCatch(null, "profile")
 
-    private val coreCollectionsFlow = userAccountFlow.flatMapLatest { account ->
-        if (account == null || account.orgId.isBlank()) {
-            flowOf(CoreCollections(account = account, loaded = account != null))
+    private val authContextFlow: Flow<AuthRoleContext> = userAccountFlow.flatMapLatest { account ->
+        if (account == null) {
+            flowOf(AuthRoleContext(account = null, loaded = false))
         } else {
-            val isOwner = account.orgId == account.userId
-            val orgId = account.orgId
+            val isMain = CoAdminCrypto.isMainAdminEmail(account.email)
+            if (isMain) {
+                flowOf(AuthRoleContext(account = account, loaded = true))
+            } else {
+                combine(
+                    readRepo.observeMyCoAdminRecord(account.email).safeCatch(null, "co_admin_record"),
+                    readRepo.observeMyCoAdminSession(currentUserId).safeCatch(null, "co_admin_session")
+                ) { myRec, mySess ->
+                    val activeCoAdmin = mySess != null &&
+                        mySess.active &&
+                        myRec != null &&
+                        myRec.active &&
+                        mySess.passwordVersion == myRec.passwordVersion
+
+                    if (activeCoAdmin) {
+                        hadVerifiedCoAdminSession = true
+                    } else if (
+                        hadVerifiedCoAdminSession ||
+                        (account.workspaceMode == WorkspaceMode.ADMIN.name && myRec != null && !myRec.active)
+                    ) {
+                        FieldTrackingService.stop(appContext)
+                        if (_forcedRevocationMessage.value == null) {
+                            _forcedRevocationMessage.value =
+                                "Your Co-Admin access was revoked or updated by Main Admin (${CoAdminCrypto.MAIN_ADMIN_EMAIL}). You have been logged out immediately."
+                        }
+                    }
+
+                    AuthRoleContext(
+                        account = account,
+                        loaded = true,
+                        myCoAdminRecord = myRec,
+                        myCoAdminSession = mySess
+                    )
+                }
+            }
+        }
+    }
+
+    private val coreCollectionsFlow = authContextFlow.flatMapLatest { ctx ->
+        val account = ctx.account
+        if (account == null || account.orgId.isBlank()) {
+            flowOf(
+                CoreCollections(
+                    account = account,
+                    loaded = ctx.loaded,
+                    myCoAdminRecord = ctx.myCoAdminRecord,
+                    myCoAdminSession = ctx.myCoAdminSession
+                )
+            )
+        } else {
+            val isMain = CoAdminCrypto.isMainAdminEmail(account.email)
+            val isActiveCoAdmin = !isMain &&
+                ctx.myCoAdminSession != null &&
+                ctx.myCoAdminSession.active &&
+                ctx.myCoAdminRecord != null &&
+                ctx.myCoAdminRecord.active &&
+                ctx.myCoAdminSession.passwordVersion == ctx.myCoAdminRecord.passwordVersion
+
+            val hasAdminScope = isMain || isActiveCoAdmin
+            val orgId = when {
+                isMain -> account.userId
+                isActiveCoAdmin -> ctx.myCoAdminSession!!.orgId
+                else -> account.orgId
+            }
+
             val f1 = combine(
-                readRepo.observeEmployees(orgId, isOwner).safeCatch(emptyList(), "employees"),
-                readRepo.observeTeams(orgId, isOwner).safeCatch(emptyList(), "teams"),
-                readRepo.observeAttendance(orgId, isOwner).safeCatch(emptyList(), "attendance"),
-                readRepo.observeLocationHistory(orgId, isOwner).safeCatch(emptyList(), "locations"),
-                readRepo.observeRoutes(orgId, isOwner).safeCatch(emptyList(), "routes")
+                readRepo.observeEmployees(orgId, hasAdminScope).safeCatch(emptyList(), "employees"),
+                readRepo.observeTeams(orgId, hasAdminScope).safeCatch(emptyList(), "teams"),
+                readRepo.observeAttendance(orgId, hasAdminScope).safeCatch(emptyList(), "attendance"),
+                readRepo.observeLocationHistory(orgId, hasAdminScope).safeCatch(emptyList(), "locations"),
+                readRepo.observeRoutes(orgId, hasAdminScope).safeCatch(emptyList(), "routes")
             ) { emps, teams, att, locs, routes ->
                 GroupA(emps, teams, att, locs, routes)
             }
             val f2 = combine(
-                readRepo.observeStops(orgId, isOwner).safeCatch(emptyList(), "stops"),
-                readRepo.observeBreaks(orgId, isOwner).safeCatch(emptyList(), "breaks"),
-                readRepo.observeCustomerVisits(orgId, isOwner).safeCatch(emptyList(), "visits"),
-                readRepo.observeGeofences(orgId, isOwner).safeCatch(emptyList(), "geofences"),
-                readRepo.observeNotifications(orgId, isOwner).safeCatch(emptyList(), "notifications")
+                readRepo.observeStops(orgId, hasAdminScope).safeCatch(emptyList(), "stops"),
+                readRepo.observeBreaks(orgId, hasAdminScope).safeCatch(emptyList(), "breaks"),
+                readRepo.observeCustomerVisits(orgId, hasAdminScope).safeCatch(emptyList(), "visits"),
+                readRepo.observeGeofences(orgId, hasAdminScope).safeCatch(emptyList(), "geofences"),
+                readRepo.observeNotifications(orgId, hasAdminScope).safeCatch(emptyList(), "notifications")
             ) { stops, breaks, visits, fences, alerts ->
                 GroupB(stops, breaks, visits, fences, alerts)
             }
-            val invitesFlow = if (isOwner) {
+            val invitesFlow = if (hasAdminScope) {
                 readRepo.observeOrgInvites(orgId).safeCatch(emptyList(), "invites")
             } else {
                 flowOf(emptyList())
             }
-            val reportsFlow = readRepo.observeDailyReports(orgId, isOwner).safeCatch(emptyList(), "reports")
+            val coAdminsFlow = if (isMain) {
+                readRepo.observeCoAdminsForMainAdmin(orgId).safeCatch(emptyList(), "co_admins")
+            } else {
+                flowOf(emptyList())
+            }
+            val reportsFlow = readRepo.observeDailyReports(orgId, hasAdminScope).safeCatch(emptyList(), "reports")
 
-            combine(f1, f2, invitesFlow, reportsFlow) { a, b, invites, reports ->
+            combine(f1, f2, invitesFlow, reportsFlow, coAdminsFlow) { a, b, invites, reports, coAdmins ->
                 CoreCollections(
                     account = account,
                     loaded = true,
@@ -232,7 +333,10 @@ class FieldPulseViewModel(
                     visits = b.visits,
                     geofences = b.geofences,
                     notifications = b.notifications,
-                    dailyReports = reports
+                    dailyReports = reports,
+                    coAdmins = coAdmins,
+                    myCoAdminRecord = ctx.myCoAdminRecord,
+                    myCoAdminSession = ctx.myCoAdminSession
                 )
             }
         }
@@ -248,17 +352,20 @@ class FieldPulseViewModel(
         TelemetrySnapshot(pending, online, fix, signal, tracking)
     }
 
+    private val uiBannerFlow = combine(_statusBanner, _errorBanner, _batterySaver, _forcedRevocationMessage) {
+        status, err, saver, revoked -> BannerTuple(status, err, saver, revoked)
+    }
+
     val uiState: StateFlow<FieldPulseUiState> = combine(
         coreCollectionsFlow,
         telemetryStateFlow,
         _dutyElapsedSeconds,
-        _statusBanner,
-        combine(_errorBanner, _batterySaver) { err, saver -> Pair(err, saver) }
-    ) { core, tele, elapsed, status, (err, saver) ->
+        uiBannerFlow
+    ) { core, tele, elapsed, banners ->
         FieldPulseUiState(
             isLoading = !core.loaded,
-            errorMessage = err,
-            statusBanner = status,
+            errorMessage = banners.error,
+            statusBanner = banners.status,
             userAccount = core.account,
             orgInvites = core.orgInvites,
             employees = core.employees,
@@ -272,13 +379,17 @@ class FieldPulseViewModel(
             geofences = core.geofences,
             notifications = core.notifications,
             dailyReports = core.dailyReports,
+            coAdmins = core.coAdmins,
+            myCoAdminRecord = core.myCoAdminRecord,
+            myCoAdminSession = core.myCoAdminSession,
+            forcedRevocationMessage = banners.revokedMsg,
             pendingOfflineCount = tele.pendingOfflineCount,
             isNetworkOnline = tele.isOnline,
             latestFix = tele.latestFix,
             gpsSignalStatus = tele.signalStatus,
             isTrackingServiceActive = tele.isTracking,
             dutyElapsedSeconds = elapsed,
-            batterySaverTracking = saver
+            batterySaverTracking = banners.batterySaver
         )
     }.stateIn(
         scope = viewModelScope,
@@ -610,10 +721,83 @@ class FieldPulseViewModel(
     }
 
     fun switchMode(mode: WorkspaceMode) {
+        if (mode == WorkspaceMode.ADMIN && !uiState.value.isOrgOwner) {
+            _errorBanner.value = "Admin Dashboard requires Main Admin or active Co-Admin verification."
+            return
+        }
         viewModelScope.launch {
             writeRepo.switchWorkspaceMode(mode)
                 .onSuccess { showStatus("Switched to ${if (mode == WorkspaceMode.ADMIN) "Admin Dashboard" else "Field Employee App"}") }
                 .onFailure { _errorBanner.value = it.localizedMessage }
+        }
+    }
+
+    // --- MAIN ADMIN CO-ADMIN ACTIONS ---
+
+    fun createOrReactivateCoAdmin(fullName: String, email: String, password: String) {
+        val state = uiState.value
+        if (!state.isMainAdmin) {
+            _errorBanner.value = "Only Main Admin (${CoAdminCrypto.MAIN_ADMIN_EMAIL}) can add Co-Admins."
+            return
+        }
+        val orgId = state.effectiveOrgId
+        val orgName = state.userAccount?.orgName ?: "FieldPulse Enterprise"
+        viewModelScope.launch {
+            writeRepo.createOrReactivateCoAdmin(orgId, orgName, fullName, email, password)
+                .onSuccess { showStatus("Co-Admin ${email.trim().lowercase()} created with password") }
+                .onFailure { _errorBanner.value = it.localizedMessage ?: "Failed to create Co-Admin" }
+        }
+    }
+
+    fun resetCoAdminPassword(coAdmin: CoAdminAccount, newPassword: String) {
+        if (!uiState.value.isMainAdmin) {
+            _errorBanner.value = "Only Main Admin can reset Co-Admin passwords."
+            return
+        }
+        viewModelScope.launch {
+            writeRepo.resetCoAdminPassword(coAdmin, newPassword)
+                .onSuccess { showStatus("Password updated for ${coAdmin.fullName}. Previous session logged out.") }
+                .onFailure { _errorBanner.value = it.localizedMessage ?: "Failed to update password" }
+        }
+    }
+
+    fun revokeCoAdmin(coAdmin: CoAdminAccount) {
+        if (!uiState.value.isMainAdmin) {
+            _errorBanner.value = "Only Main Admin can revoke Co-Admins."
+            return
+        }
+        viewModelScope.launch {
+            writeRepo.revokeCoAdmin(coAdmin)
+                .onSuccess { showStatus("Revoked ${coAdmin.fullName} — logged out immediately!") }
+                .onFailure { _errorBanner.value = it.localizedMessage ?: "Failed to revoke Co-Admin" }
+        }
+    }
+
+    fun deleteCoAdminPermanently(coAdmin: CoAdminAccount) {
+        if (!uiState.value.isMainAdmin) {
+            _errorBanner.value = "Only Main Admin can delete Co-Admins."
+            return
+        }
+        viewModelScope.launch {
+            writeRepo.deleteCoAdminPermanently(coAdmin)
+                .onSuccess { showStatus("Removed ${coAdmin.fullName} permanently") }
+                .onFailure { _errorBanner.value = it.localizedMessage ?: "Failed to remove Co-Admin" }
+        }
+    }
+
+    fun unlockCoAdminAccess(password: String, onResult: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            writeRepo.authenticateAsCoAdmin(password)
+                .onSuccess {
+                    hadVerifiedCoAdminSession = true
+                    showStatus("Co-Admin access unlocked")
+                    onResult(true, null)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Invalid Co-Admin password"
+                    _errorBanner.value = msg
+                    onResult(false, msg)
+                }
         }
     }
 
@@ -849,7 +1033,7 @@ class FieldPulseViewModel(
         shiftStart: String,
         shiftEnd: String
     ) {
-        val orgId = uiState.value.userAccount?.orgId ?: return
+        val orgId = uiState.value.effectiveOrgId.takeIf(String::isNotBlank) ?: return
         viewModelScope.launch {
             writeRepo.addEmployee(
                 orgId, fullName, employeeCode, phone, department,
@@ -898,7 +1082,7 @@ class FieldPulseViewModel(
 
     fun addTeam(name: String, supervisorName: String, region: String) {
         val state = uiState.value
-        val orgId = state.userAccount?.orgId ?: return
+        val orgId = state.effectiveOrgId.takeIf(String::isNotBlank) ?: return
         val memberUids = state.employees.mapNotNull { it.userId.takeIf(String::isNotBlank) }.distinct()
         viewModelScope.launch {
             writeRepo.addTeam(orgId, name, supervisorName, region, memberUids)
@@ -917,7 +1101,7 @@ class FieldPulseViewModel(
 
     fun addGeofence(name: String, type: GeofenceType, lat: Double, lng: Double, radiusMeters: Int) {
         val state = uiState.value
-        val orgId = state.userAccount?.orgId ?: return
+        val orgId = state.effectiveOrgId.takeIf(String::isNotBlank) ?: return
         val memberUids = state.employees.mapNotNull { it.userId.takeIf(String::isNotBlank) }.distinct()
         viewModelScope.launch {
             writeRepo.addGeofence(orgId, name, type, lat, lng, radiusMeters, memberUids)
@@ -1103,12 +1287,30 @@ class FieldPulseViewModel(
 
     fun stopTrackingBeforeSignOut() {
         FieldTrackingService.stop(appContext)
+        hadVerifiedCoAdminSession = false
+        if (uiState.value.isActiveCoAdmin) {
+            viewModelScope.launch { writeRepo.clearOwnCoAdminSession() }
+        }
     }
 
     override fun onCleared() {
         super.onCleared()
         runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
     }
+
+    private data class AuthRoleContext(
+        val account: UserAccount? = null,
+        val loaded: Boolean = false,
+        val myCoAdminRecord: CoAdminAccount? = null,
+        val myCoAdminSession: CoAdminSession? = null
+    )
+
+    private data class BannerTuple(
+        val status: String?,
+        val error: String?,
+        val batterySaver: Boolean,
+        val revokedMsg: String?
+    )
 
     private data class GroupA(
         val employees: List<Employee>,
@@ -1140,7 +1342,10 @@ class FieldPulseViewModel(
         val visits: List<CustomerVisit> = emptyList(),
         val geofences: List<GeofenceZone> = emptyList(),
         val notifications: List<AlertNotification> = emptyList(),
-        val dailyReports: List<DailyReport> = emptyList()
+        val dailyReports: List<DailyReport> = emptyList(),
+        val coAdmins: List<CoAdminAccount> = emptyList(),
+        val myCoAdminRecord: CoAdminAccount? = null,
+        val myCoAdminSession: CoAdminSession? = null
     )
 
     private data class TelemetrySnapshot(

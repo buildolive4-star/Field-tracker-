@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
@@ -84,6 +85,7 @@ enum class AdminSection(val label: String, val icon: ImageVector) {
     STOP_MONITORING("Stop Monitoring", Icons.Default.PinDrop),
     PERFORMANCE("Performance", Icons.Default.Analytics),
     REPORTS("Reports", Icons.Default.Description),
+    CO_ADMINS("Co-Admins", Icons.Default.AdminPanelSettings),
     SETTINGS("Settings", Icons.Default.Settings)
 }
 
@@ -144,10 +146,20 @@ fun AdminDashboardShell(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (state.isMainAdmin) "MAIN ADMIN · ${state.userAccount?.email}" else "CO-ADMIN · ${state.userAccount?.email}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (state.isMainAdmin) Navy900 else MaterialTheme.colorScheme.primary
+                    )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
-                AdminSection.entries.forEach { section ->
+                val visibleSections = AdminSection.entries.filter {
+                    it != AdminSection.CO_ADMINS || state.isMainAdmin
+                }
+                visibleSections.forEach { section ->
                     NavigationDrawerItem(
                         label = { Text(section.label, fontWeight = if (section == currentSection) FontWeight.Bold else FontWeight.Medium) },
                         selected = section == currentSection,
@@ -282,6 +294,7 @@ fun AdminDashboardShell(
                         AdminSection.STOP_MONITORING -> AdminStopMonitoringScreen(state = state)
                         AdminSection.PERFORMANCE -> AdminPerformanceScreen(state = state)
                         AdminSection.REPORTS -> AdminReportsScreen(state = state, viewModel = viewModel)
+                        AdminSection.CO_ADMINS -> AdminCoAdminsScreen(state = state, viewModel = viewModel)
                         AdminSection.SETTINGS -> AdminSettingsScreen(
                             state = state,
                             viewModel = viewModel,

@@ -67,7 +67,11 @@ import com.example.ui.theme.Navy950
 import com.example.ui.theme.PureWhite
 
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    revocationNotice: String? = null,
+    onClearRevocationNotice: () -> Unit = {},
+    onAuthSuccess: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -75,14 +79,16 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        GoogleAuthHelper.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Show interactive Sign in with Google button */ },
-            scope = scope
-        )
+    LaunchedEffect(revocationNotice) {
+        if (revocationNotice.isNullOrBlank()) {
+            GoogleAuthHelper.attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = { /* Show interactive Sign in with Google button */ },
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -233,6 +239,33 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     )
                 }
 
+                if (!revocationNotice.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Coral100,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, Coral900.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .testTag("revocation_notice_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "ACCESS REVOKED BY MAIN ADMIN",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Coral900
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = revocationNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Coral900
+                            )
+                        }
+                    }
+                }
+
                 if (!errorMessage.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
                     Surface(
@@ -254,6 +287,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 Button(
                     onClick = {
                         errorMessage = null
+                        onClearRevocationNotice()
                         isLoading = true
                         GoogleAuthHelper.onGoogleSignInClicked(
                             context = context,

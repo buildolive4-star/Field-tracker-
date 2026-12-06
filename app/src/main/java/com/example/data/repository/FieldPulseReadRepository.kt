@@ -5,6 +5,8 @@ import com.example.data.handleFirestoreError
 import com.example.data.model.AlertNotification
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.BreakRecord
+import com.example.data.model.CoAdminAccount
+import com.example.data.model.CoAdminSession
 import com.example.data.model.CustomerVisit
 import com.example.data.model.DailyReport
 import com.example.data.model.Employee
@@ -15,6 +17,7 @@ import com.example.data.model.OrgInvite
 import com.example.data.model.RouteHistory
 import com.example.data.model.Team
 import com.example.data.model.UserAccount
+import com.example.util.CoAdminCrypto
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -211,5 +214,66 @@ class FieldPulseReadRepository(
         }
         return observeQuery("daily_reports", uid, query, DailyReport::class.java)
             .map { list -> list.sortedByDescending { it.dateKey } }
+    }
+
+    fun observeCoAdminsForMainAdmin(orgId: String): Flow<List<CoAdminAccount>> {
+        val uid = requireUserId()
+        val query = db.collection("co_admins").whereEqualTo("orgId", orgId)
+        return observeQuery("co_admins", uid, query, CoAdminAccount::class.java)
+            .map { list -> list.sortedWith(compareByDescending<CoAdminAccount> { it.active }.thenBy { it.fullName.lowercase() }) }
+    }
+
+    fun observeMyCoAdminRecord(email: String): Flow<CoAdminAccount?> = flow {
+        val normalized = CoAdminCrypto.normalizeEmail(email)
+        if (normalized.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val uid = requireUserId()
+        val docId = CoAdminCrypto.emailToDocId(normalized)
+        val path = "co_admins/$docId"
+        emitAll(
+            db.collection("co_admins").document(docId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(CoAdminAccount::class.java, ServerTimestampBehavior.ESTIMATE)
+                    else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observeMyCoAdminSession(uid: String): Flow<CoAdminSession?> = flow {
+        require(uid.isNotBlank()) { "UID cannot be blank" }
+        val path = "co_admin_sessions/$uid"
+        emitAll(
+            db.collection("co_admin_sessions").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(CoAdminSession::class.java, ServerTimestampBehavior.ESTIMATE)
+                    else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
     }
 }

@@ -451,3 +451,159 @@ test("Email spoofing test: unverified admin email cannot bypass isolation", asyn
     .firestore();
   await assertFails(spoofed.collection("employees").doc(EMP_DOC_ID).get());
 });
+
+test("Main Admin exclusive Co-Admin creation, server-verified password login & instant revocation", async () => {
+  await seedOrgAndEmployee();
+  const ts = pastDate(5000);
+  const CO_ADMIN_UID = "coadmin_user_1";
+  const CO_ADMIN_EMAIL = "manager.ops@gmail.com";
+  const CO_ADMIN_DOC_ID = "ca_manager_ops_hash01";
+  const VALID_SALT = "c2FsdF92YWx1ZV8xMjM0NTY=";
+  const VALID_HASH = "aGFzaF9wYmtkZjJfc2hhMjU2X3ZhbGlkX3Byb29mXzAx";
+  const WRONG_HASH = "d3JvbmdfcGFzc3dvcmRfaGFzaF9wcm9vZl9mYWlsXzAy";
+
+  const mainAdminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "buildolive4@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  const coAdminDb = testEnv
+    .authenticatedContext(CO_ADMIN_UID, {
+      email: CO_ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+
+  const intruderDb = testEnv
+    .authenticatedContext(INTRUDER_UID, {
+      email: "random@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  const coAdminPayload = {
+    orgId: ADMIN_UID,
+    orgName: "FieldPulse Corp",
+    email: CO_ADMIN_EMAIL,
+    fullName: "Vikram Manager",
+    passwordSalt: VALID_SALT,
+    passwordVersion: 1,
+    active: true,
+    linkedUid: "",
+    lastLoginMillis: 0,
+    revokedAtMillis: 0,
+    createdByEmail: "buildolive4@gmail.com",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  const secretPayload = {
+    orgId: ADMIN_UID,
+    passwordHash: VALID_HASH,
+    passwordVersion: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Non-main-admin CANNOT create Co-Admins or secrets
+  await assertFails(intruderDb.collection("co_admins").doc(CO_ADMIN_DOC_ID).set(coAdminPayload));
+  await assertFails(intruderDb.collection("co_admin_secrets").doc(CO_ADMIN_DOC_ID).set(secretPayload));
+
+  // Main Admin (buildolive4@gmail.com) CAN create Co-Admin + secret atomically
+  await assertSucceeds(mainAdminDb.collection("co_admins").doc(CO_ADMIN_DOC_ID).set(coAdminPayload));
+  await assertSucceeds(mainAdminDb.collection("co_admin_secrets").doc(CO_ADMIN_DOC_ID).set(secretPayload));
+
+  // Zero client reads of password hash secrets (even for Main Admin & Co-Admin!)
+  await assertFails(mainAdminDb.collection("co_admin_secrets").doc(CO_ADMIN_DOC_ID).get());
+  await assertFails(coAdminDb.collection("co_admin_secrets").doc(CO_ADMIN_DOC_ID).get());
+
+  // Co-Admin can read ONLY their own co_admins doc; stranger cannot
+  await assertSucceeds(coAdminDb.collection("co_admins").doc(CO_ADMIN_DOC_ID).get());
+  await assertFails(intruderDb.collection("co_admins").doc(CO_ADMIN_DOC_ID).get());
+
+  // Co-Admin CANNOT login with wrong password proof (rejected server-side!)
+  await assertFails(
+    coAdminDb.collection("co_admin_sessions").doc(CO_ADMIN_UID).set({
+      userId: CO_ADMIN_UID,
+      orgId: ADMIN_UID,
+      orgName: "FieldPulse Corp",
+      coAdminDocId: CO_ADMIN_DOC_ID,
+      email: CO_ADMIN_EMAIL,
+      passwordVersion: 1,
+      passwordProof: WRONG_HASH,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Co-Admin CAN login with valid password proof + link UID atomically
+  const loginBatch = coAdminDb.batch();
+  loginBatch.set(coAdminDb.collection("co_admin_sessions").doc(CO_ADMIN_UID), {
+    userId: CO_ADMIN_UID,
+    orgId: ADMIN_UID,
+    orgName: "FieldPulse Corp",
+    coAdminDocId: CO_ADMIN_DOC_ID,
+    email: CO_ADMIN_EMAIL,
+    passwordVersion: 1,
+    passwordProof: VALID_HASH,
+    active: true,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  loginBatch.update(coAdminDb.collection("co_admins").doc(CO_ADMIN_DOC_ID), {
+    linkedUid: CO_ADMIN_UID,
+    lastLoginMillis: Date.now() - 1000,
+    updatedAt: pastDate(1000),
+  });
+  await assertSucceeds(loginBatch.commit());
+
+  // While active, Co-Admin CAN read/list/update org employees & cannot manage Co-Admins
+  await assertSucceeds(coAdminDb.collection("employees").where("orgId", "==", ADMIN_UID).get());
+  await assertSucceeds(
+    coAdminDb.collection("employees").doc(EMP_DOC_ID).update({
+      supervisorName: "Vikram Manager",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(coAdminDb.collection("co_admins").where("orgId", "==", ADMIN_UID).get());
+
+  // Main Admin REVOKES Co-Admin (atomic: active=false + delete session + delete secret)
+  const revokeBatch = mainAdminDb.batch();
+  revokeBatch.update(mainAdminDb.collection("co_admins").doc(CO_ADMIN_DOC_ID), {
+    active: false,
+    revokedAtMillis: Date.now() - 500,
+    updatedAt: pastDate(300),
+  });
+  revokeBatch.delete(mainAdminDb.collection("co_admin_sessions").doc(CO_ADMIN_UID));
+  revokeBatch.delete(mainAdminDb.collection("co_admin_secrets").doc(CO_ADMIN_DOC_ID));
+  await assertSucceeds(revokeBatch.commit());
+
+  // INSTANT REVOCATION: Revoked Co-Admin is IMMEDIATELY blocked from all org reads & writes!
+  await assertFails(coAdminDb.collection("employees").where("orgId", "==", ADMIN_UID).get());
+  await assertFails(coAdminDb.collection("employees").doc(EMP_DOC_ID).get());
+  await assertFails(
+    coAdminDb.collection("employees").doc(EMP_DOC_ID).update({
+      supervisorName: "Unauthorized Edit",
+      updatedAt: pastDate(100),
+    })
+  );
+  // Revoked Co-Admin CANNOT re-create a session
+  await assertFails(
+    coAdminDb.collection("co_admin_sessions").doc(CO_ADMIN_UID).set({
+      userId: CO_ADMIN_UID,
+      orgId: ADMIN_UID,
+      orgName: "FieldPulse Corp",
+      coAdminDocId: CO_ADMIN_DOC_ID,
+      email: CO_ADMIN_EMAIL,
+      passwordVersion: 1,
+      passwordProof: VALID_HASH,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+

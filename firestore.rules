@@ -24,13 +24,37 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isMainAdmin() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email == 'buildolive4@gmail.com';
+    }
+
     function isAdmin() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        ('email' in request.auth.token &&
-         'email_verified' in request.auth.token &&
-         request.auth.token.email == 'buildolive4@gmail.com' &&
-         request.auth.token.email_verified == true)
+        isMainAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveCoAdmin(orgId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/co_admin_sessions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/co_admin_sessions/$(request.auth.uid)).data.orgId == orgId &&
+        get(/databases/$(database)/documents/co_admin_sessions/$(request.auth.uid)).data.active == true;
+    }
+
+    function isOrgAdmin(orgId) {
+      return isSignedIn() && (
+        request.auth.uid == orgId ||
+        isMainAdmin() ||
+        isActiveCoAdmin(orgId)
       );
     }
 
@@ -108,15 +132,7 @@ service cloud.firestore {
     }
 
     function isValidEmployee(data) {
-      return data.keys().hasAll([
-          'orgId', 'userId', 'employeeCode', 'fullName', 'phone', 'department', 'teamId',
-          'teamName', 'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd', 'dutyStatus',
-          'online', 'active', 'lastLat', 'lastLng', 'lastAccuracyMeters', 'lastLocationName',
-          'lastUpdatedMillis', 'todayDistanceKm', 'todayWorkingMinutes', 'todayTravelMinutes',
-          'todayWaitingMinutes', 'todayStopsCount', 'todayVisitsCount', 'performanceScore',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+      return data.keys().hasOnly([
           'orgId', 'userId', 'inviteCode', 'employeeCode', 'fullName', 'phone', 'department',
           'teamId', 'teamName', 'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd',
           'dutyStatus', 'online', 'active', 'lastLat', 'lastLng', 'lastAccuracyMeters',
@@ -423,6 +439,63 @@ service cloud.firestore {
         isValidTs(data.updatedAt);
     }
 
+    function isValidCoAdmin(data) {
+      return data.keys().hasAll([
+          'orgId', 'orgName', 'email', 'fullName', 'passwordSalt', 'passwordVersion',
+          'active', 'linkedUid', 'lastLoginMillis', 'revokedAtMillis', 'createdByEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'orgName', 'email', 'fullName', 'passwordSalt', 'passwordVersion',
+          'active', 'linkedUid', 'lastLoginMillis', 'revokedAtMillis', 'createdByEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isStr(data.orgName, 1, 80) &&
+        isStr(data.email, 3, 120) &&
+        isStr(data.fullName, 1, 80) &&
+        isStr(data.passwordSalt, 12, 80) &&
+        data.passwordVersion is int && data.passwordVersion >= 1 && data.passwordVersion <= 100000 &&
+        data.active is bool &&
+        isStr(data.linkedUid, 0, 128) &&
+        data.lastLoginMillis is int && data.lastLoginMillis >= 0 &&
+        data.revokedAtMillis is int && data.revokedAtMillis >= 0 &&
+        isStr(data.createdByEmail, 3, 120) &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidCoAdminSecret(data) {
+      return data.keys().hasAll(['orgId', 'passwordHash', 'passwordVersion', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'passwordHash', 'passwordVersion', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orgId) &&
+        isStr(data.passwordHash, 24, 128) &&
+        data.passwordVersion is int && data.passwordVersion >= 1 && data.passwordVersion <= 100000 &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
+    function isValidCoAdminSession(data) {
+      return data.keys().hasAll([
+          'userId', 'orgId', 'orgName', 'coAdminDocId', 'email',
+          'passwordVersion', 'passwordProof', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'orgId', 'orgName', 'coAdminDocId', 'email',
+          'passwordVersion', 'passwordProof', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.orgId) &&
+        isStr(data.orgName, 1, 80) &&
+        isValidId(data.coAdminDocId) &&
+        isStr(data.email, 3, 120) &&
+        data.passwordVersion is int && data.passwordVersion >= 1 && data.passwordVersion <= 100000 &&
+        isStr(data.passwordProof, 24, 128) &&
+        data.active is bool &&
+        isValidTs(data.createdAt) &&
+        isValidTs(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 0. Trusted Admin Registry (read-only for self-check)
@@ -460,10 +533,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
     }
 
-    // 2. Organization Invite Codes (get by exact code; list only by org owner)
+    // 2. Organization Invite Codes (get by exact code; list by org admin / active co-admin)
     match /org_invites/{inviteCode} {
       allow get: if isSignedIn() && isValidId(inviteCode);
-      allow list: if isSignedIn() && resource.data.orgId == request.auth.uid;
+      allow list: if isSignedIn() && (resource.data.orgId == request.auth.uid || isMainAdmin() || isActiveCoAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(inviteCode) &&
         isValidOrgInvite(incoming()) &&
@@ -480,17 +553,91 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteCode) && (existing().orgId == request.auth.uid || isAdmin());
     }
 
+    // 2B. Co-Admins Directory (Created/Revoked EXCLUSIVELY by Main Admin buildolive4@gmail.com)
+    match /co_admins/{coAdminId} {
+      allow get: if isSignedIn() && isValidId(coAdminId) && (
+        isMainAdmin() ||
+        (hasVerifiedEmail() && (resource == null || resource.data.email == request.auth.token.email))
+      );
+      allow list: if isMainAdmin() && resource.data.orgId == request.auth.uid;
+      allow create: if isMainAdmin() &&
+        isValidId(coAdminId) &&
+        isValidCoAdmin(incoming()) &&
+        incoming().orgId == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(coAdminId) &&
+        isValidCoAdmin(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isMainAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'orgName', 'passwordSalt', 'passwordVersion',
+              'active', 'linkedUid', 'revokedAtMillis', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasVerifiedEmail() &&
+            existing().email == request.auth.token.email &&
+            existing().active == true &&
+            incoming().linkedUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'lastLoginMillis', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/co_admin_sessions/$(request.auth.uid))
+          )
+        );
+      allow delete: if isMainAdmin() && isValidId(coAdminId);
+    }
+
+    // 2C. Co-Admin Secrets (Zero client reads; server-side password proof verification only)
+    match /co_admin_secrets/{coAdminId} {
+      allow get, list: if false;
+      allow create: if isMainAdmin() &&
+        isValidId(coAdminId) &&
+        isValidCoAdminSecret(incoming()) &&
+        incoming().orgId == request.auth.uid;
+      allow update: if isMainAdmin() &&
+        isValidId(coAdminId) &&
+        isValidCoAdminSecret(incoming()) &&
+        incoming().orgId == existing().orgId;
+      allow delete: if isMainAdmin() && isValidId(coAdminId);
+    }
+
+    // 2D. Active Co-Admin Sessions (Server-verified PBKDF2 proof; deleted atomically on revocation)
+    match /co_admin_sessions/{sessionUid} {
+      allow get: if isSignedIn() && isValidId(sessionUid) && (request.auth.uid == sessionUid || isMainAdmin());
+      allow list: if isMainAdmin() && resource.data.orgId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(sessionUid) &&
+        request.auth.uid == sessionUid &&
+        hasVerifiedEmail() &&
+        isValidCoAdminSession(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().active == true &&
+        exists(/databases/$(database)/documents/co_admins/$(incoming().coAdminDocId)) &&
+        exists(/databases/$(database)/documents/co_admin_secrets/$(incoming().coAdminDocId)) &&
+        get(/databases/$(database)/documents/co_admins/$(incoming().coAdminDocId)).data.email == request.auth.token.email &&
+        get(/databases/$(database)/documents/co_admins/$(incoming().coAdminDocId)).data.active == true &&
+        get(/databases/$(database)/documents/co_admins/$(incoming().coAdminDocId)).data.orgId == incoming().orgId &&
+        get(/databases/$(database)/documents/co_admin_secrets/$(incoming().coAdminDocId)).data.passwordHash == incoming().passwordProof &&
+        get(/databases/$(database)/documents/co_admin_secrets/$(incoming().coAdminDocId)).data.passwordVersion == incoming().passwordVersion;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(sessionUid) && (request.auth.uid == sessionUid || isMainAdmin());
+    }
+
     // 3. Employees
     match /employees/{employeeId} {
       allow get: if isSignedIn() && isValidId(employeeId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(employeeId) &&
         isValidEmployee(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (
             incoming().userId == request.auth.uid &&
             'inviteCode' in incoming() &&
@@ -508,7 +655,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'userId', 'employeeCode', 'fullName', 'phone', 'department', 'teamId', 'teamName',
               'supervisorName', 'roleTitle', 'shiftStart', 'shiftEnd', 'dutyStatus', 'online',
@@ -530,19 +677,19 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(employeeId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(employeeId) && isOrgAdmin(existing().orgId);
     }
 
     // 4. Teams
     match /teams/{teamId} {
       allow get: if isSignedIn() && isValidId(teamId) &&
-        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+        (request.auth.uid in resource.data.memberUids || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+        (request.auth.uid in resource.data.memberUids || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(teamId) &&
         isValidTeam(incoming()) &&
-        incoming().orgId == request.auth.uid;
+        isOrgAdmin(incoming().orgId);
       allow update: if isSignedIn() &&
         isValidId(teamId) &&
         isValidTeam(incoming()) &&
@@ -550,22 +697,22 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           isAdmin() ||
-          (existing().orgId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'supervisorName', 'region', 'memberUids', 'updatedAt']))
+          (isOrgAdmin(existing().orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'supervisorName', 'region', 'memberUids', 'updatedAt']))
         );
-      allow delete: if isSignedIn() && isValidId(teamId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(teamId) && isOrgAdmin(existing().orgId);
     }
 
     // 5. Attendance
     match /attendance/{attendanceId} {
       allow get: if isSignedIn() && isValidId(attendanceId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(attendanceId) &&
         isValidAttendance(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -578,7 +725,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'dutyEndMillis', 'workingMinutes', 'breakMinutes', 'lateMinutes',
               'earlyDepartureMinutes', 'status', 'endAddress', 'updatedAt'
@@ -593,37 +740,37 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(attendanceId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(attendanceId) && isOrgAdmin(existing().orgId);
     }
 
     // 6. Location History (Immutable GPS telemetry audit trail)
     match /location_history/{locationId} {
       allow get: if isSignedIn() && isValidId(locationId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(locationId) &&
         isValidLocationPoint(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(locationId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(locationId) && isOrgAdmin(existing().orgId);
     }
 
     // 7. Route History
     match /route_history/{routeId} {
       allow get: if isSignedIn() && isValidId(routeId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(routeId) &&
         isValidRoute(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -636,7 +783,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'endLocationName', 'endLat', 'endLng', 'distanceKm', 'travelMinutes',
               'estimatedMinutes', 'deviationKm', 'stopsCount', 'endedAtMillis',
@@ -653,20 +800,20 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(routeId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(routeId) && isOrgAdmin(existing().orgId);
     }
 
     // 8. Employee Stops & Waiting Time
     match /employee_stops/{stopId} {
       allow get: if isSignedIn() && isValidId(stopId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(stopId) &&
         isValidStop(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -679,7 +826,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'locationName', 'departureMillis', 'durationMinutes', 'stopType', 'planned', 'active', 'updatedAt'
             ])
@@ -692,20 +839,20 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(stopId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(stopId) && isOrgAdmin(existing().orgId);
     }
 
     // 9. Break Records
     match /break_records/{breakId} {
       allow get: if isSignedIn() && isValidId(breakId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(breakId) &&
         isValidBreak(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -718,7 +865,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['endMillis', 'durationMinutes', 'active', 'updatedAt'])
           ) ||
           (
@@ -727,20 +874,20 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['endMillis', 'durationMinutes', 'active', 'updatedAt'])
           )
         );
-      allow delete: if isSignedIn() && isValidId(breakId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(breakId) && isOrgAdmin(existing().orgId);
     }
 
     // 10. Customer Visits & Photo Proof
     match /customer_visits/{visitId} {
       allow get: if isSignedIn() && isValidId(visitId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(visitId) &&
         isValidCustomerVisit(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -753,7 +900,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'checkOutMillis', 'durationMinutes', 'status', 'notes', 'photoProofBase64', 'updatedAt'
             ])
@@ -766,19 +913,19 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(visitId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(visitId) && isOrgAdmin(existing().orgId);
     }
 
     // 11. Geofences
     match /geofences/{geofenceId} {
       allow get: if isSignedIn() && isValidId(geofenceId) &&
-        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+        (request.auth.uid in resource.data.memberUids || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || request.auth.uid in resource.data.memberUids || isAdmin());
+        (request.auth.uid in resource.data.memberUids || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(geofenceId) &&
         isValidGeofence(incoming()) &&
-        incoming().orgId == request.auth.uid;
+        isOrgAdmin(incoming().orgId);
       allow update: if isSignedIn() &&
         isValidId(geofenceId) &&
         isValidGeofence(incoming()) &&
@@ -787,7 +934,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            existing().orgId == request.auth.uid &&
+            isOrgAdmin(existing().orgId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'fenceType', 'latitude', 'longitude', 'radiusMeters', 'active',
               'memberUids', 'entryCount', 'totalMinutesInside', 'updatedAt'
@@ -798,20 +945,20 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['entryCount', 'totalMinutesInside', 'updatedAt'])
           )
         );
-      allow delete: if isSignedIn() && isValidId(geofenceId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(geofenceId) && isOrgAdmin(existing().orgId);
     }
 
     // 12. Notifications
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(notificationId) &&
         isValidNotification(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -824,24 +971,24 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            (existing().orgId == request.auth.uid || existing().userId == request.auth.uid) &&
+            (existing().userId == request.auth.uid || isOrgAdmin(existing().orgId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
           )
         );
-      allow delete: if isSignedIn() && isValidId(notificationId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(notificationId) && isOrgAdmin(existing().orgId);
     }
 
     // 13. Daily Reports
     match /daily_reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow list: if isSignedIn() &&
-        (resource.data.orgId == request.auth.uid || resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || isOrgAdmin(resource.data.orgId));
       allow create: if isSignedIn() &&
         isValidId(reportId) &&
         isValidDailyReport(incoming()) &&
         (
-          incoming().orgId == request.auth.uid ||
+          isOrgAdmin(incoming().orgId) ||
           (incoming().userId == request.auth.uid && isMemberEmployee(incoming().employeeId, incoming().orgId))
         );
       allow update: if isSignedIn() &&
@@ -854,7 +1001,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            (existing().orgId == request.auth.uid || existing().userId == request.auth.uid) &&
+            (existing().userId == request.auth.uid || isOrgAdmin(existing().orgId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'workingHours', 'travelHours', 'waitingHours', 'distanceKm', 'customerVisits',
               'stopsCount', 'avgVisitMinutes', 'productivePercent', 'performanceScore',
@@ -862,7 +1009,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isSignedIn() && isValidId(reportId) && (existing().orgId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(reportId) && isOrgAdmin(existing().orgId);
     }
   }
 }

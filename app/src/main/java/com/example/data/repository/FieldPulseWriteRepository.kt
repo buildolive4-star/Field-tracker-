@@ -5,12 +5,14 @@ import com.example.data.handleFirestoreError
 import com.example.data.model.AlertEventType
 import com.example.data.model.AlertSeverity
 import com.example.data.model.AttendanceStatus
+import com.example.data.model.CoAdminAccount
 import com.example.data.model.DutyStatus
 import com.example.data.model.GeofenceType
 import com.example.data.model.RouteStatus
 import com.example.data.model.StopType
 import com.example.data.model.VisitStatus
 import com.example.data.model.WorkspaceMode
+import com.example.util.CoAdminCrypto
 import com.example.util.GeoAndTimeUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -58,12 +60,13 @@ class FieldPulseWriteRepository(
         val userPath = "users/$uid"
         return safeWrite(OperationType.WRITE, userPath) {
             val userDoc = db.collection("users").document(uid).get().await()
+            val email = CoAdminCrypto.normalizeEmail(user.email ?: "").take(120)
+            val isMainAdmin = CoAdminCrypto.isMainAdminEmail(email)
             if (!userDoc.exists()) {
-                val displayName = (user.displayName?.trim().takeIf { !it.isNullOrBlank() } ?: "Operations Admin").take(80)
-                val email = (user.email ?: "").take(120)
+                val displayName = (user.displayName?.trim().takeIf { !it.isNullOrBlank() }
+                    ?: if (isMainAdmin) "Main Admin" else "Field User").take(80)
                 val empId = sanitizeId("emp_$uid")
                 val empCode = "EMP-${uid.take(4).uppercase(Locale.US)}"
-                val inviteCode = generateInviteCode(uid)
 
                 val userPayload = mapOf<String, Any?>(
                     "userId" to uid,
@@ -71,9 +74,9 @@ class FieldPulseWriteRepository(
                     "email" to email,
                     "orgId" to uid,
                     "orgName" to "FieldPulse Enterprise",
-                    "workspaceMode" to WorkspaceMode.ADMIN.name,
+                    "workspaceMode" to if (isMainAdmin) WorkspaceMode.ADMIN.name else WorkspaceMode.EMPLOYEE.name,
                     "employeeCode" to empCode,
-                    "linkedEmployeeId" to empId,
+                    "linkedEmployeeId" to if (isMainAdmin) empId else null,
                     "locationConsentGiven" to false,
                     "gpsIntervalSeconds" to 15,
                     "stopRadiusMeters" to 50,
@@ -84,48 +87,67 @@ class FieldPulseWriteRepository(
                 ).filterValues { it != null }
                 db.collection("users").document(uid).set(userPayload).await()
 
-                val invitePayload = mapOf(
-                    "orgId" to uid,
-                    "orgName" to "FieldPulse Enterprise",
-                    "createdByName" to displayName,
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                db.collection("org_invites").document(inviteCode).set(invitePayload).await()
+                if (isMainAdmin) {
+                    val inviteCode = generateInviteCode(uid)
+                    val invitePayload = mapOf(
+                        "orgId" to uid,
+                        "orgName" to "FieldPulse Enterprise",
+                        "createdByName" to displayName,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    db.collection("org_invites").document(inviteCode).set(invitePayload).await()
 
-                val selfEmployeePayload = mapOf(
-                    "orgId" to uid,
-                    "userId" to uid,
-                    "employeeCode" to empCode,
-                    "fullName" to displayName,
-                    "phone" to "",
-                    "department" to "Field Operations",
-                    "teamId" to "",
-                    "teamName" to "HQ Operations",
-                    "supervisorName" to displayName,
-                    "roleTitle" to "Field Lead",
-                    "shiftStart" to "09:00",
-                    "shiftEnd" to "18:00",
-                    "dutyStatus" to DutyStatus.OFF_DUTY.name,
-                    "online" to false,
-                    "active" to true,
-                    "lastLat" to 0.0,
-                    "lastLng" to 0.0,
-                    "lastAccuracyMeters" to 0.0,
-                    "lastLocationName" to "Awaiting GPS fix",
-                    "lastUpdatedMillis" to 0L,
-                    "todayDistanceKm" to 0.0,
-                    "todayWorkingMinutes" to 0L,
-                    "todayTravelMinutes" to 0L,
-                    "todayWaitingMinutes" to 0L,
-                    "todayStopsCount" to 0L,
-                    "todayVisitsCount" to 0L,
-                    "performanceScore" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                db.collection("employees").document(empId).set(selfEmployeePayload).await()
+                    val selfEmployeePayload = mapOf(
+                        "orgId" to uid,
+                        "userId" to uid,
+                        "employeeCode" to empCode,
+                        "fullName" to displayName,
+                        "phone" to "",
+                        "department" to "Field Operations",
+                        "teamId" to "",
+                        "teamName" to "HQ Operations",
+                        "supervisorName" to displayName,
+                        "roleTitle" to "Main Admin Lead",
+                        "shiftStart" to "09:00",
+                        "shiftEnd" to "18:00",
+                        "dutyStatus" to DutyStatus.OFF_DUTY.name,
+                        "online" to false,
+                        "active" to true,
+                        "lastLat" to 0.0,
+                        "lastLng" to 0.0,
+                        "lastAccuracyMeters" to 0.0,
+                        "lastLocationName" to "Awaiting GPS fix",
+                        "lastUpdatedMillis" to 0L,
+                        "todayDistanceKm" to 0.0,
+                        "todayWorkingMinutes" to 0L,
+                        "todayTravelMinutes" to 0L,
+                        "todayWaitingMinutes" to 0L,
+                        "todayStopsCount" to 0L,
+                        "todayVisitsCount" to 0L,
+                        "performanceScore" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    db.collection("employees").document(empId).set(selfEmployeePayload).await()
+                }
+            } else if (isMainAdmin) {
+                // Ensure Main Admin always has an active org invite code
+                val inviteCode = generateInviteCode(uid)
+                val invDoc = db.collection("org_invites").document(inviteCode).get().await()
+                if (!invDoc.exists()) {
+                    db.collection("org_invites").document(inviteCode).set(
+                        mapOf(
+                            "orgId" to uid,
+                            "orgName" to (userDoc.getString("orgName") ?: "FieldPulse Enterprise").take(80),
+                            "createdByName" to (userDoc.getString("displayName") ?: "Main Admin").take(80),
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
         }
     }
@@ -1111,6 +1133,264 @@ class FieldPulseWriteRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+        }
+    }
+
+    // --- MAIN ADMIN EXCLUSIVE CO-ADMIN MANAGEMENT ---
+
+    suspend fun createOrReactivateCoAdmin(
+        orgId: String,
+        orgName: String,
+        fullName: String,
+        emailRaw: String,
+        rawPassword: String
+    ): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!CoAdminCrypto.isMainAdminEmail(currentUser.email)) {
+            return Result.failure(IllegalAccessException("Only Main Admin (${CoAdminCrypto.MAIN_ADMIN_EMAIL}) can manage Co-Admins."))
+        }
+        val normalizedEmail = CoAdminCrypto.normalizeEmail(emailRaw)
+        if (!normalizedEmail.contains("@") || normalizedEmail.length < 5) {
+            return Result.failure(IllegalArgumentException("Enter a valid Google email address."))
+        }
+        if (CoAdminCrypto.isMainAdminEmail(normalizedEmail)) {
+            return Result.failure(IllegalArgumentException("Main Admin already has full super-admin privileges."))
+        }
+        val cleanPassword = rawPassword.trim()
+        if (cleanPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("Co-Admin password must be at least 6 characters."))
+        }
+
+        val docId = CoAdminCrypto.emailToDocId(normalizedEmail)
+        val salt = CoAdminCrypto.generateSaltBase64()
+        val hash = CoAdminCrypto.hashPasswordPbkdf2(cleanPassword, salt)
+
+        return safeWrite(OperationType.WRITE, "co_admins/$docId") {
+            val existingSnap = db.collection("co_admins").document(docId).get().await()
+            val batch = db.batch()
+            val coAdminRef = db.collection("co_admins").document(docId)
+            val secretRef = db.collection("co_admin_secrets").document(docId)
+
+            if (existingSnap.exists()) {
+                val prevVersion = (existingSnap.getLong("passwordVersion") ?: 1L).toInt()
+                val nextVersion = prevVersion + 1
+                val prevLinkedUid = existingSnap.getString("linkedUid") ?: ""
+                batch.update(
+                    coAdminRef,
+                    mapOf(
+                        "fullName" to fullName.trim().ifBlank { normalizedEmail.substringBefore("@") }.take(80),
+                        "orgName" to orgName.trim().ifBlank { "FieldPulse Enterprise" }.take(80),
+                        "passwordSalt" to salt,
+                        "passwordVersion" to nextVersion,
+                        "active" to true,
+                        "revokedAtMillis" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.set(
+                    secretRef,
+                    mapOf(
+                        "orgId" to orgId,
+                        "passwordHash" to hash,
+                        "passwordVersion" to nextVersion,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (prevLinkedUid.isNotBlank()) {
+                    batch.delete(db.collection("co_admin_sessions").document(prevLinkedUid))
+                }
+            } else {
+                batch.set(
+                    coAdminRef,
+                    mapOf(
+                        "orgId" to orgId,
+                        "orgName" to orgName.trim().ifBlank { "FieldPulse Enterprise" }.take(80),
+                        "email" to normalizedEmail,
+                        "fullName" to fullName.trim().ifBlank { normalizedEmail.substringBefore("@") }.take(80),
+                        "passwordSalt" to salt,
+                        "passwordVersion" to 1,
+                        "active" to true,
+                        "linkedUid" to "",
+                        "lastLoginMillis" to 0L,
+                        "revokedAtMillis" to 0L,
+                        "createdByEmail" to CoAdminCrypto.MAIN_ADMIN_EMAIL,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.set(
+                    secretRef,
+                    mapOf(
+                        "orgId" to orgId,
+                        "passwordHash" to hash,
+                        "passwordVersion" to 1,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun resetCoAdminPassword(coAdmin: CoAdminAccount, newPasswordRaw: String): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!CoAdminCrypto.isMainAdminEmail(currentUser.email)) {
+            return Result.failure(IllegalAccessException("Only Main Admin can reset Co-Admin passwords."))
+        }
+        val cleanPassword = newPasswordRaw.trim()
+        if (cleanPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
+        }
+        val salt = CoAdminCrypto.generateSaltBase64()
+        val hash = CoAdminCrypto.hashPasswordPbkdf2(cleanPassword, salt)
+        val nextVersion = coAdmin.passwordVersion + 1
+
+        return safeWrite(OperationType.UPDATE, "co_admins/${coAdmin.id}") {
+            val batch = db.batch()
+            batch.update(
+                db.collection("co_admins").document(coAdmin.id),
+                mapOf(
+                    "passwordSalt" to salt,
+                    "passwordVersion" to nextVersion,
+                    "active" to true,
+                    "revokedAtMillis" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("co_admin_secrets").document(coAdmin.id),
+                mapOf(
+                    "orgId" to coAdmin.orgId,
+                    "passwordHash" to hash,
+                    "passwordVersion" to nextVersion,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            // Force immediate re-login on any active device
+            if (coAdmin.linkedUid.isNotBlank()) {
+                batch.delete(db.collection("co_admin_sessions").document(coAdmin.linkedUid))
+            }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun revokeCoAdmin(coAdmin: CoAdminAccount): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!CoAdminCrypto.isMainAdminEmail(currentUser.email)) {
+            return Result.failure(IllegalAccessException("Only Main Admin can revoke Co-Admins."))
+        }
+        val now = System.currentTimeMillis()
+        return safeWrite(OperationType.UPDATE, "co_admins/${coAdmin.id}") {
+            val batch = db.batch()
+            batch.update(
+                db.collection("co_admins").document(coAdmin.id),
+                mapOf(
+                    "active" to false,
+                    "revokedAtMillis" to now,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.delete(db.collection("co_admin_secrets").document(coAdmin.id))
+            if (coAdmin.linkedUid.isNotBlank()) {
+                batch.delete(db.collection("co_admin_sessions").document(coAdmin.linkedUid))
+            }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun deleteCoAdminPermanently(coAdmin: CoAdminAccount): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!CoAdminCrypto.isMainAdminEmail(currentUser.email)) {
+            return Result.failure(IllegalAccessException("Only Main Admin can remove Co-Admins."))
+        }
+        return safeWrite(OperationType.DELETE, "co_admins/${coAdmin.id}") {
+            val batch = db.batch()
+            batch.delete(db.collection("co_admins").document(coAdmin.id))
+            batch.delete(db.collection("co_admin_secrets").document(coAdmin.id))
+            if (coAdmin.linkedUid.isNotBlank()) {
+                batch.delete(db.collection("co_admin_sessions").document(coAdmin.linkedUid))
+            }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun authenticateAsCoAdmin(rawPassword: String): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in with Google first."))
+        val uid = currentUser.uid
+        val email = CoAdminCrypto.normalizeEmail(currentUser.email ?: "")
+        if (email.isBlank()) {
+            return Result.failure(IllegalStateException("Verified Google email is required."))
+        }
+        val cleanPassword = rawPassword.trim()
+        if (cleanPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("Enter the password assigned by Main Admin."))
+        }
+
+        val docId = CoAdminCrypto.emailToDocId(email)
+        return safeWrite(OperationType.WRITE, "co_admin_sessions/$uid") {
+            val coAdminSnap = db.collection("co_admins").document(docId).get().await()
+            if (!coAdminSnap.exists()) {
+                throw IllegalAccessException("Your email ($email) is not registered as a Co-Admin.")
+            }
+            val coAdmin = coAdminSnap.toObject(CoAdminAccount::class.java)
+                ?: throw IllegalAccessException("Invalid Co-Admin record.")
+            if (!coAdmin.active) {
+                throw IllegalAccessException("Your Co-Admin access has been revoked by Main Admin.")
+            }
+
+            val proofHash = CoAdminCrypto.hashPasswordPbkdf2(cleanPassword, coAdmin.passwordSalt)
+            val now = System.currentTimeMillis()
+            val batch = db.batch()
+            batch.set(
+                db.collection("co_admin_sessions").document(uid),
+                mapOf(
+                    "userId" to uid,
+                    "orgId" to coAdmin.orgId,
+                    "orgName" to coAdmin.orgName.ifBlank { "FieldPulse Enterprise" }.take(80),
+                    "coAdminDocId" to docId,
+                    "email" to email,
+                    "passwordVersion" to coAdmin.passwordVersion,
+                    "passwordProof" to proofHash,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("co_admins").document(docId),
+                mapOf(
+                    "linkedUid" to uid,
+                    "lastLoginMillis" to now,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "orgId" to coAdmin.orgId,
+                    "orgName" to coAdmin.orgName.ifBlank { "FieldPulse Enterprise" }.take(80),
+                    "workspaceMode" to WorkspaceMode.ADMIN.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            try {
+                batch.commit().await()
+            } catch (e: Exception) {
+                if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                    throw IllegalAccessException("Incorrect Co-Admin password or access was revoked by Main Admin.")
+                }
+                throw e
+            }
+        }
+    }
+
+    suspend fun clearOwnCoAdminSession(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return safeWrite(OperationType.DELETE, "co_admin_sessions/$uid") {
+            db.collection("co_admin_sessions").document(uid).delete().await()
         }
     }
 }

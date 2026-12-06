@@ -352,12 +352,83 @@
         "avgVisitMinutes", "productivePercent", "performanceScore", "travelExpenseAmount",
         "createdAt", "updatedAt"
       ]
+    },
+    "CoAdminAccount": {
+      "title": "CoAdminAccount",
+      "description": "Co-Admin record managed exclusively by the Main Admin (buildolive4@gmail.com) with instant revocation.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Main Admin organization UID" },
+        "orgName": { "type": "string", "description": "Organization display name" },
+        "email": { "type": "string", "description": "Lowercase Google email of the Co-Admin" },
+        "fullName": { "type": "string", "description": "Co-Admin display name" },
+        "passwordSalt": { "type": "string", "description": "Random Base64 salt for PBKDF2-HMAC-SHA256 verification" },
+        "passwordVersion": { "type": "integer", "description": "Monotonic version incremented on password reset" },
+        "active": { "type": "boolean", "description": "True when active; false immediately revokes access" },
+        "linkedUid": { "type": "string", "description": "Firebase Auth UID once Co-Admin signs in" },
+        "lastLoginMillis": { "type": "integer", "description": "Last verified Co-Admin login timestamp" },
+        "revokedAtMillis": { "type": "integer", "description": "Timestamp when Main Admin revoked access (0 if active)" },
+        "createdByEmail": { "type": "string", "description": "Main Admin email who created this Co-Admin" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "orgId", "orgName", "email", "fullName", "passwordSalt", "passwordVersion",
+        "active", "linkedUid", "lastLoginMillis", "revokedAtMillis", "createdByEmail",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CoAdminSecret": {
+      "title": "CoAdminSecret",
+      "description": "Write-only PBKDF2 password hash verified server-side by Firestore rules during Co-Admin session creation.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "description": "Main Admin organization UID" },
+        "passwordHash": { "type": "string", "description": "Base64 PBKDF2-HMAC-SHA256 hash" },
+        "passwordVersion": { "type": "integer", "description": "Matches CoAdminAccount.passwordVersion" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["orgId", "passwordHash", "passwordVersion", "createdAt", "updatedAt"]
+    },
+    "CoAdminSession": {
+      "title": "CoAdminSession",
+      "description": "Active server-verified Co-Admin session deleted atomically upon revocation for instant logout.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Co-Admin Firebase Auth UID" },
+        "orgId": { "type": "string", "description": "Organization UID" },
+        "orgName": { "type": "string", "description": "Organization display name" },
+        "coAdminDocId": { "type": "string", "description": "Document ID in co_admins" },
+        "email": { "type": "string", "description": "Verified Co-Admin Google email" },
+        "passwordVersion": { "type": "integer", "description": "Password version verified at login" },
+        "passwordProof": { "type": "string", "description": "PBKDF2 hash verified against co_admin_secrets" },
+        "active": { "type": "boolean", "description": "Session active flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId", "orgId", "orgName", "coAdminDocId", "email", "passwordVersion",
+        "passwordProof", "active", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Per-user account profile and preferences"
+    },
+    "/co_admins/{coAdminId}": {
+      "schema": { "$ref": "#/entities/CoAdminAccount" },
+      "description": "Co-Admin directory managed exclusively by Main Admin"
+    },
+    "/co_admin_secrets/{coAdminId}": {
+      "schema": { "$ref": "#/entities/CoAdminSecret" },
+      "description": "Server-verified PBKDF2 password hashes (non-readable by clients)"
+    },
+    "/co_admin_sessions/{sessionUid}": {
+      "schema": { "$ref": "#/entities/CoAdminSession" },
+      "description": "Live Co-Admin sessions terminated instantly upon Main Admin revocation"
     },
     "/org_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/OrgInvite" },
