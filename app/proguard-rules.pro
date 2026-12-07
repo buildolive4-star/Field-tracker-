@@ -12,9 +12,16 @@
     public static ** valueOf(java.lang.String);
 }
 
-# Keep Credential Manager & Google Identity classes
+# Keep Credential Manager, Play Services CredentialProvider, and Google Sign-In classes for R8 release builds
 -keep class androidx.credentials.** { *; }
+-keep class androidx.credentials.playservices.** { *; }
+-keep class * implements androidx.credentials.CredentialProvider { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-keep class com.google.android.gms.common.** { *; }
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
 
 # Keep Firebase Auth & Firestore classes used via reflection
 -keepattributes Exceptions

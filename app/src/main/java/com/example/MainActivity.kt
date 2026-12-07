@@ -132,6 +132,7 @@ private fun AuthenticatedWorkspace(
         GoogleAuthHelper.signOut(
             credentialManager = credentialManager,
             scope = scope,
+            appContext = context.applicationContext,
             onBeforeSignOut = { viewModel.stopTrackingBeforeSignOut() }
         )
     }
@@ -144,6 +145,7 @@ private fun AuthenticatedWorkspace(
             GoogleAuthHelper.signOut(
                 credentialManager = credentialManager,
                 scope = scope,
+                appContext = context.applicationContext,
                 onBeforeSignOut = { viewModel.stopTrackingBeforeSignOut() }
             )
         }

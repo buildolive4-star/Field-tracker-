@@ -1,5 +1,7 @@
 package com.example.ui.auth
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,9 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.GpsFixed
-import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -35,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -79,16 +81,24 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(revocationNotice) {
-        if (revocationNotice.isNullOrBlank()) {
-            GoogleAuthHelper.attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = onAuthSuccess,
-                onUnauthenticated = { /* Show interactive Sign in with Google button */ },
-                scope = scope
-            )
-        }
+    val legacySignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        GoogleAuthHelper.handleLegacySignInResult(
+            data = result.data,
+            scope = scope,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
+            onAuthCancelled = {
+                isLoading = false
+            }
+        )
     }
 
     Box(
@@ -102,18 +112,18 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
             ) {
-                // Hero Navy Card with Generated Map Artwork
+                // Compact Hero Navy Card (keeps Sign-In button immediately visible above the fold)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(230.dp)
+                        .height(176.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(Navy950)
                 ) {
@@ -140,7 +150,7 @@ fun AuthScreen(
                         verticalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(22.dp)
+                            .padding(18.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -167,76 +177,11 @@ fun AuthScreen(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "Live GPS Tracking, Route History, Stop & Waiting Analytics, and Customer Visit Proof.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PureWhite.copy(alpha = 0.85f)
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PureWhite.copy(alpha = 0.88f)
                             )
                         }
                     }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                // Feature Pillars Grid
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.padding(20.dp)
-                    ) {
-                        Text(
-                            text = "Real-Time Admin & Field Force Platform",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        AuthFeatureRow(
-                            icon = Icons.Default.GpsFixed,
-                            tint = Emerald600,
-                            title = "Live GPS & Geofencing",
-                            desc = "Real-time employee tracking, accuracy monitoring & boundary alerts."
-                        )
-                        AuthFeatureRow(
-                            icon = Icons.Default.Route,
-                            tint = Cobalt600,
-                            title = "Routes, Stops & Waiting Time",
-                            desc = "Automatic stop detection, KM travelled, travel vs waiting duration."
-                        )
-                        AuthFeatureRow(
-                            icon = Icons.Default.Analytics,
-                            tint = Navy900,
-                            title = "Attendance, Visits & Reports",
-                            desc = "Photo-verified customer check-ins, daily timeline & PDF/Excel/CSV export."
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                // Privacy & Transparent Consent Note
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.VerifiedUser,
-                        contentDescription = "Privacy Guarantee",
-                        tint = Emerald600,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Privacy-First: Location tracking is strictly transparent and runs only during declared duty hours.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
                 if (!revocationNotice.isNullOrBlank()) {
@@ -282,8 +227,9 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(16.dp))
 
+                // Primary Google Sign-In CTA placed prominently above the fold
                 Button(
                     onClick = {
                         errorMessage = null
@@ -303,6 +249,9 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                            },
+                            onLaunchLegacySignIn = { legacyIntent ->
+                                legacySignInLauncher.launch(legacyIntent)
                             }
                         )
                     },
@@ -325,7 +274,7 @@ fun AuthScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Login,
+                            imageVector = Icons.AutoMirrored.Filled.Login,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
@@ -336,6 +285,80 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Tap above to choose from all Google accounts on this device (Main Admin, Co-Admin, or Field Employee).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                // Feature Pillars Grid
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(18.dp)
+                    ) {
+                        Text(
+                            text = "Real-Time Admin & Field Force Platform",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Default.GpsFixed,
+                            tint = Emerald600,
+                            title = "Live GPS & Geofencing",
+                            desc = "Real-time employee tracking, accuracy monitoring & boundary alerts."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Default.Route,
+                            tint = Cobalt600,
+                            title = "Routes, Stops & Waiting Time",
+                            desc = "Automatic stop detection, KM travelled, travel vs waiting duration."
+                        )
+                        AuthFeatureRow(
+                            icon = Icons.Default.Analytics,
+                            tint = Navy900,
+                            title = "Attendance, Visits & Reports",
+                            desc = "Photo-verified customer check-ins, daily timeline & PDF/Excel/CSV export."
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Privacy & Transparent Consent Note
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VerifiedUser,
+                        contentDescription = "Privacy Guarantee",
+                        tint = Emerald600,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Privacy-First: Location tracking is strictly transparent and runs only during declared duty hours.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
